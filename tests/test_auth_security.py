@@ -42,7 +42,7 @@ class TestSecurityHashComparison:
         raw_key, _ = manager.create_key("test-key")
         
         # Try to validate wrong key
-        wrong_key = "grn_wrongkeywrongkeywrongkey"
+        wrong_key = "gdc_wrongkeywrongkeywrongkey"
         assert manager.validate(wrong_key) is None
 
     def test_empty_key_rejected(self, temp_dir: Path):
@@ -62,7 +62,7 @@ class TestSecurityHashComparison:
         raw_key, _ = manager.create_key("test-key")
         
         # Try without prefix
-        no_prefix_key = raw_key.replace("grn_", "")
+        no_prefix_key = raw_key.replace("gdc_", "")
         assert manager.validate(no_prefix_key) is None
 
 

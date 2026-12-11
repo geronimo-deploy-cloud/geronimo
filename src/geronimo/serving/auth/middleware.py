@@ -8,6 +8,7 @@ from functools import wraps
 from typing import Callable, Optional
 
 from fastapi import HTTPException, Request, status
+from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from geronimo.serving.auth.config import AuthConfig
@@ -161,9 +162,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # Check rate limiting
         if self._is_rate_limited(client_ip):
             logger.warning(f"Rate limited request from {client_ip}")
-            raise HTTPException(
+            return JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Too many failed authentication attempts. Please try again later.",
+                content={
+                    "detail": "Too many failed authentication attempts. Please try again later."
+                },
             )
 
         # Validate based on method
@@ -182,7 +185,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
             # Record failed attempt if it was an auth failure
             if e.status_code == status.HTTP_401_UNAUTHORIZED:
                 self._record_failed_attempt(client_ip)
-            raise
+            return JSONResponse(
+                status_code=e.status_code,
+                content={"detail": e.detail},
+                headers=e.headers,
+            )
 
         # Store API key in context for route handlers
         token = _current_api_key.set(api_key)
@@ -202,15 +209,23 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
         key = request.headers.get(self.config.header_name)
         if not key:
+            auth_header = request.headers.get("Authorization")
+            if auth_header:
+                parts = auth_header.split(" ", 1)
+                if len(parts) == 2 and parts[0].lower() == "bearer":
+                    key = parts[1].strip()
+
+        if not key:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=f"Missing {self.config.header_name} header",
+                detail=f"Missing {self.config.header_name} or Authorization Bearer header",
                 headers={"WWW-Authenticate": "ApiKey"},
             )
 
         api_key = self.key_manager.validate(key)
         if not api_key:
-            logger.warning(f"Invalid API key attempt from {request.client.host}")
+            client_host = request.client.host if request.client else "unknown"
+            logger.warning(f"Invalid API key attempt from {client_host}")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid API key",

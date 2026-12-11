@@ -42,9 +42,9 @@ uv run pytest
 ## Deployment
 
 ```bash
-# Generate all deployment artifacts
-geronimo generate all
+# Authenticate with Geronimo Cloud
+geronimo auth login
 
-# Deploy batch pipeline to Step Functions
-uv run python -m {{ project_name_snake }}.flow step-functions create
+# Deploy to Geronimo Cloud
+geronimo deploy up --project {{ project_name }}
 ```

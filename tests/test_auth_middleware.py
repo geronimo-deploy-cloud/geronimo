@@ -35,6 +35,18 @@ def auth_app(temp_dir):
     @app.get("/health")
     async def health():
         return {"status": "ok"}
+
+    @app.get("/healthz")
+    async def healthz():
+        return {"status": "ok"}
+
+    @app.get("/ready")
+    async def ready():
+        return {"status": "ready"}
+
+    @app.get("/metrics")
+    async def metrics():
+        return {"request_count": 0}
     
     @app.post("/predict")
     async def predict():
@@ -43,6 +55,26 @@ def auth_app(temp_dir):
             "prediction": 42,
             "authenticated_as": api_key.name if api_key else None,
         }
+
+    mcp_app = FastAPI()
+
+    @mcp_app.post("/")
+    async def mcp_root():
+        api_key = get_current_api_key()
+        return {
+            "mcp": "ok",
+            "authenticated_as": api_key.name if api_key else None,
+        }
+
+    @mcp_app.post("/tools")
+    async def mcp_tools():
+        api_key = get_current_api_key()
+        return {
+            "tools": ["predict"],
+            "authenticated_as": api_key.name if api_key else None,
+        }
+
+    app.mount("/mcp", mcp_app)
     
     return app, raw_key
 
@@ -55,13 +87,14 @@ class TestAuthMiddleware:
         app, _ = auth_app
         client = TestClient(app)
         
-        response = client.get("/health")
-        assert response.status_code == 200
-        assert response.json()["status"] == "ok"
+        for path in ("/health", "/healthz", "/ready", "/metrics"):
+            response = client.get(path)
+            assert response.status_code == 200, f"Expected 200 for {path}"
 
     def test_protected_endpoint_with_valid_key(self, auth_app):
-        """Test protected endpoint with valid API key."""
+        """Test protected endpoints with valid gdc_ API key via X-API-Key."""
         app, raw_key = auth_app
+        assert raw_key.startswith("gdc_")
         client = TestClient(app)
         
         response = client.post(
@@ -72,26 +105,73 @@ class TestAuthMiddleware:
         assert response.json()["prediction"] == 42
         assert response.json()["authenticated_as"] == "test-key"
 
-    @pytest.mark.skip(reason="Middleware exception handling requires exception_handler setup")
-    def test_protected_endpoint_missing_key(self, auth_app):
-        """Test protected endpoint without API key."""
-        app, _ = auth_app
-        client = TestClient(app, raise_server_exceptions=False)
-        
-        response = client.post("/predict")
-        assert response.status_code == 401
+        mcp_response = client.post(
+            "/mcp/",
+            headers={"X-API-Key": raw_key},
+        )
+        assert mcp_response.status_code == 200
+        assert mcp_response.json()["authenticated_as"] == "test-key"
 
-    @pytest.mark.skip(reason="Middleware exception handling requires exception_handler setup")
-    def test_protected_endpoint_invalid_key(self, auth_app):
-        """Test protected endpoint with invalid API key."""
-        app, _ = auth_app
-        client = TestClient(app, raise_server_exceptions=False)
-        
+        mcp_subpath_response = client.post(
+            "/mcp/tools",
+            headers={"X-API-Key": raw_key},
+        )
+        assert mcp_subpath_response.status_code == 200
+        assert mcp_subpath_response.json()["authenticated_as"] == "test-key"
+
+    def test_protected_endpoint_with_bearer_header(self, auth_app):
+        """Test protected endpoints accept Authorization: Bearer <key> fallback."""
+        app, raw_key = auth_app
+        client = TestClient(app)
+
         response = client.post(
             "/predict",
-            headers={"X-API-Key": "grn_invalid_key"},
+            headers={"Authorization": f"Bearer {raw_key}"},
         )
-        assert response.status_code == 401
+        assert response.status_code == 200
+        assert response.json()["prediction"] == 42
+        assert response.json()["authenticated_as"] == "test-key"
+
+        mcp_response = client.post(
+            "/mcp/",
+            headers={"Authorization": f"Bearer {raw_key}"},
+        )
+        assert mcp_response.status_code == 200
+        assert mcp_response.json()["authenticated_as"] == "test-key"
+
+        mcp_subpath_response = client.post(
+            "/mcp/tools",
+            headers={"Authorization": f"Bearer {raw_key}"},
+        )
+        assert mcp_subpath_response.status_code == 200
+        assert mcp_subpath_response.json()["authenticated_as"] == "test-key"
+
+    def test_protected_endpoint_missing_key(self, auth_app):
+        """Test protected HTTP and MCP endpoints reject missing credentials with 401."""
+        app, _ = auth_app
+        client = TestClient(app)
+        
+        assert client.post("/predict").status_code == 401
+        assert client.post("/mcp/").status_code == 401
+        assert client.post("/mcp/tools").status_code == 401
+
+    @pytest.mark.parametrize(
+        "bad_headers",
+        [
+            {"X-API-Key": "gdc_invalid_key"},
+            {"Authorization": "Bearer gdc_invalid_key"},
+            {"X-API-Key": "grn_legacy_key"},
+            {"Authorization": "Bearer grn_legacy_key"},
+            {"Authorization": "Basic dXNlcjpwYXNz"},
+        ],
+    )
+    def test_protected_endpoint_invalid_key(self, auth_app, bad_headers):
+        """Test protected endpoints reject invalid gdc_ and legacy grn_ keys with 401."""
+        app, _ = auth_app
+        client = TestClient(app)
+
+        assert client.post("/predict", headers=bad_headers).status_code == 401
+        assert client.post("/mcp/", headers=bad_headers).status_code == 401
 
     def test_disabled_auth(self, temp_dir):
         """Test that disabled auth allows all requests."""

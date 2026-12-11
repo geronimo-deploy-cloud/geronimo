@@ -76,13 +76,13 @@ class APIKeyManager:
         print(f"Save this key: {key}")  # Only shown once!
 
         # Validate a key
-        api_key = manager.validate("grn_abc123...")
+        api_key = manager.validate("gdc_abc123...")
         if api_key and api_key.has_scope("predict"):
             # Allow request
         ```
     """
 
-    KEY_PREFIX = "grn_"  # Geronimo key prefix
+    KEY_PREFIX = "gdc_"  # Geronimo Deploy Cloud key prefix
 
     def __init__(self, keys_file: str = ".geronimo/keys.json"):
         """Initialize key manager.
@@ -92,24 +92,43 @@ class APIKeyManager:
         """
         self.keys_file = Path(keys_file)
         self._keys: dict[str, APIKey] = {}
+        self._keys_file_stat: Optional[tuple[int, int, int]] = None
         self._load_keys()
+
+    def _get_file_stat(self) -> Optional[tuple[int, int, int]]:
+        """Return (mtime_ns, inode, size) for keys_file, or None if unavailable."""
+        try:
+            st = self.keys_file.stat()
+            return (st.st_mtime_ns, st.st_ino, st.st_size)
+        except OSError:
+            return None
 
     def _load_keys(self) -> None:
         """Load keys from file."""
-        if self.keys_file.exists():
-            try:
-                data = json.loads(self.keys_file.read_text())
-                self._keys = {
-                    k: APIKey.from_dict(v) for k, v in data.get("keys", {}).items()
-                }
-            except (json.JSONDecodeError, KeyError):
-                self._keys = {}
+        current_stat = self._get_file_stat()
+        if current_stat is None:
+            return
+        try:
+            data = json.loads(self.keys_file.read_text())
+            self._keys = {
+                k: APIKey.from_dict(v) for k, v in data.get("keys", {}).items()
+            }
+            self._keys_file_stat = current_stat
+        except (OSError, json.JSONDecodeError, KeyError):
+            pass
+
+    def _reload_if_changed(self) -> None:
+        """Reload keys from disk if keys_file has changed (e.g., K8s Secret update)."""
+        current_stat = self._get_file_stat()
+        if current_stat is not None and current_stat != self._keys_file_stat:
+            self._load_keys()
 
     def _save_keys(self) -> None:
         """Save keys to file."""
         self.keys_file.parent.mkdir(parents=True, exist_ok=True)
         data = {"keys": {k: v.to_dict() for k, v in self._keys.items()}}
         self.keys_file.write_text(json.dumps(data, indent=2))
+        self._keys_file_stat = self._get_file_stat()
 
     def _hash_key(self, key: str) -> str:
         """Generate SHA-256 hash of a key."""
@@ -163,6 +182,8 @@ class APIKeyManager:
         """
         if not key or not key.startswith(self.KEY_PREFIX):
             return None
+
+        self._reload_if_changed()
 
         key_hash = self._hash_key(key)
 

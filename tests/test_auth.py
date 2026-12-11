@@ -116,7 +116,7 @@ class TestAPIKeyManager:
         
         raw_key, api_key = manager.create_key("test-key", scopes=["predict"])
         
-        assert raw_key.startswith("grn_")
+        assert raw_key.startswith("gdc_")
         assert api_key.name == "test-key"
         assert api_key.scopes == ["predict"]
         assert keys_file.exists()
@@ -138,7 +138,8 @@ class TestAPIKeyManager:
         manager = APIKeyManager(str(keys_file))
         
         assert manager.validate("invalid") is None
-        assert manager.validate("grn_invalid") is None
+        assert manager.validate("gdc_invalid") is None
+        assert manager.validate("grn_legacy_key") is None
         assert manager.validate("") is None
         assert manager.validate(None) is None
 
@@ -190,6 +191,83 @@ class TestAPIKeyManager:
         
         assert validated is not None
         assert validated.name == "persistent-key"
+
+    def test_hot_reload_on_external_update(self, temp_dir: Path):
+        """Test validate() picks up keys added or removed externally on disk."""
+        keys_file = temp_dir / "keys.json"
+        writer = APIKeyManager(str(keys_file))
+        raw_key1, key1 = writer.create_key("key-1")
+
+        # Reader loads initial state
+        reader = APIKeyManager(str(keys_file))
+        assert reader.validate(raw_key1) is not None
+
+        # External writer adds a second key
+        raw_key2, _ = writer.create_key("key-2")
+        validated2 = reader.validate(raw_key2)
+        assert validated2 is not None
+        assert validated2.name == "key-2"
+
+        # External writer deletes the first key
+        writer.delete(key1.key_id)
+        assert reader.validate(raw_key1) is None
+        assert reader.validate(raw_key2) is not None
+
+    def test_hot_reload_on_k8s_symlink_swap(self, temp_dir: Path):
+        """Test validate() reloads when keys.json target changes via atomic symlink swap."""
+        v1_dir = temp_dir / "..v1"
+        v2_dir = temp_dir / "..v2"
+        v1_dir.mkdir()
+        v2_dir.mkdir()
+
+        # Populate v1 keys.json
+        v1_manager = APIKeyManager(str(v1_dir / "keys.json"))
+        raw_key1, _ = v1_manager.create_key("v1-key")
+
+        # Populate v2 keys.json with a different key
+        v2_manager = APIKeyManager(str(v2_dir / "keys.json"))
+        raw_key2, _ = v2_manager.create_key("v2-key")
+
+        # Mimic kubelet layout: ..data -> ..v1, keys.json -> ..data/keys.json
+        data_link = temp_dir / "..data"
+        data_link.symlink_to(v1_dir)
+        keys_link = temp_dir / "keys.json"
+        keys_link.symlink_to(data_link / "keys.json")
+
+        reader = APIKeyManager(str(keys_link))
+        assert reader.validate(raw_key1) is not None
+        assert reader.validate(raw_key2) is None
+
+        # Atomic symlink swap: ..data -> ..v2
+        tmp_link = temp_dir / "..data_tmp"
+        tmp_link.symlink_to(v2_dir)
+        tmp_link.replace(data_link)
+
+        assert reader.validate(raw_key1) is None
+        validated2 = reader.validate(raw_key2)
+        assert validated2 is not None
+        assert validated2.name == "v2-key"
+
+    def test_hot_reload_handles_missing_and_invalid_file_safely(self, temp_dir: Path):
+        """Test validate() handles file appearing later, disappearing briefly, or corrupt JSON."""
+        keys_file = temp_dir / "keys.json"
+
+        # Starts with no file present
+        reader = APIKeyManager(str(keys_file))
+        assert reader.validate("gdc_nonexistent") is None
+
+        # File appears later
+        writer = APIKeyManager(str(keys_file))
+        raw_key, _ = writer.create_key("late-key")
+        assert reader.validate(raw_key) is not None
+
+        # File temporarily removed — keeps last known-good keys without crashing
+        keys_file.unlink()
+        assert reader.validate(raw_key) is not None
+
+        # File momentarily contains invalid JSON — keeps last known-good keys
+        keys_file.write_text("{corrupt")
+        assert reader.validate(raw_key) is not None
 
 
 class TestAuthConfig:

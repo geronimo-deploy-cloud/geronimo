@@ -8,6 +8,7 @@ This app integrates:
 """
 
 from contextlib import asynccontextmanager
+import os
 from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,6 +16,8 @@ from pydantic import BaseModel
 from typing import Any
 
 from geronimo.config.loader import load_config
+from geronimo.serving.auth import AuthConfig
+from geronimo.serving.auth.middleware import AuthMiddleware
 from {{ project_name | snake_case }}.sdk.endpoint import {{ project_name | pascal_case }}Endpoint
 from {{ project_name | snake_case }}.monitoring.middleware import MonitoringMiddleware
 from {{ project_name | snake_case }}.monitoring.metrics import MetricsCollector
@@ -44,6 +47,13 @@ METRICS_BACKEND = "local"  # TODO: Change to "cloudwatch" for production
 
 # MCP agent integration - reads from geronimo.yaml model.mcp_enabled
 ENABLE_MCP = _config.model.mcp_enabled if _config else True
+
+# Endpoint authentication - enabled when GERONIMO_AUTH_ENABLED=true or .geronimo/keys.json exists
+KEYS_FILE = Path(".geronimo/keys.json")
+AUTH_ENABLED = (
+    os.getenv("GERONIMO_AUTH_ENABLED", "").lower() == "true"
+    or KEYS_FILE.exists()
+)
 
 
 # =============================================================================
@@ -97,6 +107,17 @@ app.add_middleware(
 
 # Monitoring middleware - tracks latency, errors, request counts
 app.add_middleware(MonitoringMiddleware, collector=metrics)
+
+# Authentication middleware - protects /predict and /mcp while keeping /health and /metrics public
+if AUTH_ENABLED:
+    app.add_middleware(
+        AuthMiddleware,
+        config=AuthConfig(
+            enabled=True,
+            method="api_key",
+            keys_file=str(KEYS_FILE),
+        ),
+    )
 
 
 # =============================================================================

@@ -496,7 +496,7 @@ class TestCLIKeys:
         
         assert result.exit_code == 0
         assert "created successfully" in result.output
-        assert "grn_" in result.output
+        assert "gdc_" in result.output
         assert keys_file.exists()
 
     def test_keys_list(self, temp_dir):

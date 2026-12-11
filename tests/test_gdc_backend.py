@@ -15,7 +15,7 @@ class TestGeronimoDeployCloudArtifactBackend:
     def mock_client(self):
         """Mock Geronimo Cloud Client."""
         client = MagicMock()
-        client.api_url = "https://api.test"
+        client.api_url = "https://api.test/v1"
         client.headers = {"Authorization": "Bearer test"}
         client.token = "test-token"
         return client
@@ -38,8 +38,8 @@ class TestGeronimoDeployCloudArtifactBackend:
         # 1. cloud-save response
         mock_http.post.return_value.json.return_value = {
             "upload_url": "https://upload.test/123",
-            "id": "artifact-123",
-            "s3_uri": "s3://bucket/u/p/v/model.pkl"
+            "artifact_id": "artifact-123",
+            "storage_uri": "gs://bucket/u/p/v/model"
         }
         
         # Execute
@@ -50,24 +50,23 @@ class TestGeronimoDeployCloudArtifactBackend:
         )
         
         # Verify
-        assert uri == "s3://bucket/u/p/v/model.pkl"
+        assert uri == "gs://bucket/u/p/v/model"
         
         # Check calls
         # 1. cloud-save
         mock_http.post.assert_any_call(
-            "/v1/artifacts/cloud-save",
+            "/artifacts/cloud-save",
             json={
-                "project": "test-project",
+                "project_name": "test-project",
                 "version": "1.0.0",
                 "name": "model",
-                "size_bytes": ANY,
                 "metadata": {"type": "model"},
             }
         )
         
         # 3. confirm
         mock_http.post.assert_any_call(
-            "/v1/artifacts/artifact-123/confirm",
+            "/artifacts/artifact-123/confirm",
             json={"size_bytes": ANY}
         )
 
@@ -90,21 +89,32 @@ class TestGeronimoDeployCloudArtifactBackend:
         assert data == {"data": 123}
         
         mock_http.post.assert_called_with(
-            "/v1/artifacts/cloud-load",
+            "/artifacts/cloud-load",
             json={
-                "project": "test-project", 
+                "project_name": "test-project", 
                 "version": "1.0.0", 
                 "name": "model"
             }
         )
         
-        # Case 2: Load by URI
+        # Case 2: Load by s3:// URI
         backend.load("s3://bucket/u/p/v/other.pkl")
         mock_http.post.assert_called_with(
-            "/v1/artifacts/cloud-load",
+            "/artifacts/cloud-load",
             json={
-                "project": "p", 
+                "project_name": "p", 
                 "version": "v", 
+                "name": "other"
+            }
+        )
+
+        # Case 3: Load by gs:// URI
+        backend.load("gs://bucket/u/p/v/other")
+        mock_http.post.assert_called_with(
+            "/artifacts/cloud-load",
+            json={
+                "project_name": "p",
+                "version": "v",
                 "name": "other"
             }
         )
@@ -113,17 +123,18 @@ class TestGeronimoDeployCloudArtifactBackend:
     def test_list(self, mock_httpx, backend):
         """Test list artifacts."""
         mock_http = mock_httpx.return_value.__enter__.return_value
-        mock_http.get.return_value.json.return_value = {
-            "artifacts": [{"s3_uri": "s3://bucket/a.pkl"}, {"s3_uri": "s3://bucket/b.pkl"}]
-        }
+        mock_http.get.return_value.json.return_value = [
+            {"storage_uri": "gs://bucket/a"},
+            {"storage_uri": "gs://bucket/b"},
+        ]
         
         uris = backend.list()
         assert len(uris) == 2
-        assert "s3://bucket/a.pkl" in uris
+        assert "gs://bucket/a" in uris
         
         mock_http.get.assert_called_with(
-            "/v1/artifacts",
-            params={"project": "test-project", "version": "1.0.0"}
+            "/artifacts",
+            params={"project_name": "test-project", "version": "1.0.0"}
         )
 
     @patch("geronimo.gdc.http_utils.httpx.Client")
@@ -132,9 +143,7 @@ class TestGeronimoDeployCloudArtifactBackend:
         mock_http = mock_httpx.return_value.__enter__.return_value
         
         # 1. Search response
-        mock_http.get.return_value.json.return_value = {
-            "artifacts": [{"id": "art-123"}]
-        }
+        mock_http.get.return_value.json.return_value = [{"id": "art-123", "name": "model"}]
         
         # Execute
         backend.delete("model")
@@ -142,11 +151,11 @@ class TestGeronimoDeployCloudArtifactBackend:
         # Verify
         # Search
         mock_http.get.assert_called_with(
-            "/v1/artifacts",
-            params={"project": "test-project", "version": "1.0.0", "name": "model"}
+            "/artifacts",
+            params={"project_name": "test-project", "version": "1.0.0"}
         )
         # Delete
-        mock_http.delete.assert_called_with("/v1/artifacts/art-123")
+        mock_http.delete.assert_called_with("/artifacts/art-123")
 
 
 class TestArtifactStoreIntegration:
@@ -214,3 +223,142 @@ class TestArtifactStoreIntegration:
         
         with pytest.raises(RuntimeError, match="Not authenticated"):
             backend.delete("model")
+
+
+class TestGeronimoCloudClient:
+    """Tests for GeronimoCloudClient contract alignment."""
+
+    @pytest.fixture
+    def client(self):
+        from geronimo.gdc.client import GeronimoCloudClient
+
+        return GeronimoCloudClient(api_url="https://api.test/v1", token="test-token")
+
+    @patch("geronimo.gdc.client.api_client")
+    def test_get_active_deployment_filters_running_and_project(self, mock_api_client, client):
+        mock_http = mock_api_client.return_value.__enter__.return_value
+        mock_http.get.return_value.json.return_value = {
+            "deployments": [
+                {"id": "dep-other", "project_name": "other-proj", "status": "running"},
+                {"id": "dep-active", "project_name": "my-proj", "status": "active"},
+                {"id": "dep-stopped", "project_name": "my-proj", "status": "stopped"},
+                {"id": "dep-match", "project_name": "my-proj", "status": "running"},
+            ]
+        }
+
+        assert client.get_active_deployment("my-proj") == "dep-match"
+        mock_http.get.assert_called_once_with("/deployments")
+
+        assert client.get_active_deployment("missing-proj") is None
+
+    @patch("geronimo.gdc.client.api_client")
+    def test_teardown_204_no_content(self, mock_api_client, client):
+        mock_http = mock_api_client.return_value.__enter__.return_value
+        mock_resp = MagicMock()
+        mock_resp.status_code = 204
+        mock_resp.json.side_effect = ValueError("No JSON body")
+        mock_http.delete.return_value = mock_resp
+
+        result = client.teardown("dep-123")
+
+        assert result == {}
+        mock_resp.raise_for_status.assert_called_once()
+        mock_resp.json.assert_not_called()
+
+    @patch("geronimo.gdc.client.api_client")
+    def test_teardown_json_response(self, mock_api_client, client):
+        mock_http = mock_api_client.return_value.__enter__.return_value
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"id": "dep-123", "status": "terminated"}
+        mock_http.delete.return_value = mock_resp
+
+        assert client.teardown("dep-123") == {"id": "dep-123", "status": "terminated"}
+
+    @patch("geronimo.gdc.client.api_client")
+    def test_get_logs_joins_lines(self, mock_api_client, client):
+        mock_http = mock_api_client.return_value.__enter__.return_value
+        mock_http.get.return_value.json.return_value = {"logs": ["line 1", "line 2"]}
+
+        assert client.get_logs("dep-123") == "line 1\nline 2"
+        mock_http.get.assert_called_once_with("/deployments/dep-123/logs")
+
+        mock_http.get.return_value.json.return_value = {}
+        assert client.get_logs("dep-123") == ""
+
+
+class TestGeronimoCloudTarget:
+    """Tests for GeronimoCloudTarget contract alignment."""
+
+    @pytest.fixture
+    def target(self):
+        from geronimo.deploy.config import DeploymentConfig
+        from geronimo.gdc.target import GeronimoCloudTarget
+
+        with patch("geronimo.gdc.target.GeronimoCloudClient"):
+            return GeronimoCloudTarget(DeploymentConfig(project="my-proj"))
+
+    @patch("geronimo.gdc.target.time.sleep")
+    def test_wait_for_deployment_running(self, mock_sleep, target):
+        target.client.get_status.side_effect = [
+            {"id": "dep-1", "status": "pending"},
+            {"id": "dep-1", "status": "running", "endpoint_url": "https://run.test"},
+        ]
+
+        result = target._wait_for_deployment("dep-1")
+
+        assert result["status"] == "running"
+        assert target.client.get_status.call_count == 2
+        mock_sleep.assert_called_once_with(5)
+
+    def test_wait_for_deployment_failed(self, target):
+        target.client.get_status.return_value = {
+            "id": "dep-1",
+            "status": "failed",
+            "error": "oom",
+        }
+
+        with pytest.raises(RuntimeError, match="oom"):
+            target._wait_for_deployment("dep-1")
+
+    def test_deployment_config_payload_with_geronimo_yaml(self, target, tmp_path, monkeypatch):
+        from geronimo.config.schema import GeronimoConfig, InfrastructureConfig, ModelConfig, MonitoringConfig
+
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "geronimo.yaml").write_text("project:\n  name: my-proj\n")
+
+        fake_cfg = GeronimoConfig(
+            project={"name": "my-proj"},
+            model=ModelConfig(mcp_enabled=False),
+            infrastructure=InfrastructureConfig(cpu=2, memory=4096, gpu="nvidia-tesla-t4"),
+            monitoring=MonitoringConfig(),
+        )
+
+        with patch("geronimo.gdc.target.load_config", return_value=fake_cfg) as mock_load:
+            payload = target._deployment_config_payload()
+
+        mock_load.assert_called_once()
+        assert payload["infrastructure"]["cpu"] == 2
+        assert payload["infrastructure"]["memory"] == 4096
+        assert payload["infrastructure"]["gpu"] == "nvidia-tesla-t4"
+        assert payload["monitoring"] == fake_cfg.monitoring.model_dump(mode="json")
+        assert payload["model"]["mcp_enabled"] is False
+        assert payload["model"]["framework"] == "sklearn"
+
+    def test_deployment_config_payload_without_geronimo_yaml(self, target, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+
+        payload = target._deployment_config_payload()
+
+        assert payload == target.config.model_dump()
+        assert "infrastructure" not in payload
+
+    def test_destroy_uses_active_deployment_and_teardown(self, target):
+        target.client.get_active_deployment.return_value = "dep-123"
+        target.client.teardown.return_value = {}
+
+        result = target.destroy()
+
+        assert result == {}
+        target.client.get_active_deployment.assert_called_once_with("my-proj")
+        target.client.teardown.assert_called_once_with("dep-123")

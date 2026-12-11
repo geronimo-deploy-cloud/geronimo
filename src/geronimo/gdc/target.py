@@ -8,6 +8,7 @@ import zipfile
 from pathlib import Path
 from typing import Dict, Any, Optional
 
+from geronimo.config.loader import load_config
 from geronimo.deploy.config import DeploymentConfig
 from geronimo.gdc.client import GeronimoCloudClient
 
@@ -63,7 +64,7 @@ class GeronimoCloudTarget:
             try:
                 result = self.client.deploy_project(
                     project_name=self.config.project,
-                    config=self.config.model_dump(),  # Serialize config
+                    config=self._deployment_config_payload(),
                     zip_path=zip_path
                 )
                 
@@ -79,6 +80,22 @@ class GeronimoCloudTarget:
             except Exception as e:
                 raise RuntimeError(f"Cloud deployment failed: {e}")
 
+    def _deployment_config_payload(self) -> Dict[str, Any]:
+        """Build the POST /v1/deployments config payload.
+
+        Includes infrastructure/monitoring/model settings from geronimo.yaml
+        (when present) so the GDC DeployerService and MonitoringService
+        receive the schema they expect.
+        """
+        payload = self.config.model_dump()
+        yaml_path = Path("geronimo.yaml")
+        if yaml_path.exists():
+            yaml_cfg = load_config(yaml_path)
+            payload["infrastructure"] = yaml_cfg.infrastructure.model_dump(mode="json")
+            payload["monitoring"] = yaml_cfg.monitoring.model_dump(mode="json")
+            payload["model"] = yaml_cfg.model.model_dump(mode="json")
+        return payload
+
     def _wait_for_deployment(self, deployment_id: str, max_wait_seconds: int = 600) -> Dict[str, Any]:
         """Wait for deployment to complete."""
         print("Waiting for deployment to complete...")
@@ -86,15 +103,15 @@ class GeronimoCloudTarget:
         while True:
             if time.time() - start_time > max_wait_seconds:
                 raise RuntimeError(f"Deployment {deployment_id} timed out after {max_wait_seconds} seconds")
-                
+
             status = self.client.get_status(deployment_id)
             state = status.get("status")
-            
-            if state == "active":
+
+            if state == "running":
                 return status
             elif state in ("failed", "error", "cancelled"):
                 raise RuntimeError(f"Deployment failed/cancelled: {status.get('error', state)}")
-            
+
             time.sleep(5)
 
     def destroy(self) -> Dict[str, Any]:

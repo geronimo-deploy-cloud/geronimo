@@ -13,7 +13,7 @@ from geronimo.constants import MODULES
 # Create the main Typer app
 app = typer.Typer(
     name="geronimo",
-    help="MLOps deployment platform - automate ML model deployments to AWS",
+    help="MLOps deployment platform - automate ML model deployments to Geronimo Cloud",
     add_completion=False,
     no_args_is_help=True,
     rich_markup_mode="rich",
@@ -47,9 +47,9 @@ def main(
         help="Show version and exit.",
     ),
 ) -> None:
-    """Geronimo - Automate ML model deployments to AWS.
+    """Geronimo - Automate ML model deployments to Geronimo Cloud.
 
-    Generate production-ready Terraform, Docker, and CI/CD pipelines
+    Generate production-ready Docker and project scaffolding
     for your ML models with industry best practices built-in.
     """
     pass
@@ -81,12 +81,6 @@ def init(
         "-t",
         help="Project type: 'realtime' (API endpoints), 'batch' (pipelines), or 'both'.",
     ),
-    target: str = typer.Option(
-        "gdc",
-        "--target",
-        "-T",
-        help="Deploy target (aws, gcp, azure, gdc). Pulumi-backed targets get Pulumi SDK dependencies.",
-    ),
     output_dir: str = typer.Option(
         ".",
         "--output",
@@ -102,10 +96,6 @@ def init(
     - realtime: FastAPI endpoints with Endpoint class
     - batch: Metaflow pipelines with BatchPipeline class
     - both: Combined real-time and batch support
-    
-    Deploy targets:
-    - gdc: Geronimo Cloud (default, no Pulumi)
-    - aws, gcp, azure: Pulumi-backed cloud providers
     """
     from geronimo.generators.project import ProjectGenerator
 
@@ -115,22 +105,14 @@ def init(
         console.print(f"[bold red]Error:[/bold red] Invalid template '{template}'. Choose from: {valid_templates}")
         raise typer.Exit(code=1)
 
-    # Validate target
-    valid_targets = {"aws", "gcp", "azure", "gdc"}
-    if target not in valid_targets:
-        console.print(f"[bold red]Error:[/bold red] Invalid target '{target}'. Choose from: {valid_targets}")
-        raise typer.Exit(code=1)
-
     console.print(f"\n[bold blue]Initializing project:[/bold blue] {name}")
     console.print(f"  Template: [cyan]{template}[/cyan]")
-    console.print(f"  Target: [cyan]{target}[/cyan]")
 
     generator = ProjectGenerator(
         project_name=name,
         framework=framework,
         output_dir=output_dir,
         template=template,
-        target=target,
     )
 
     try:
@@ -161,16 +143,13 @@ def init(
         raise typer.Exit(code=1)
 
 
-
-
-
 # ============================================================================
 # GENERATE Command Group
 # ============================================================================
 
 generate_app = typer.Typer(
     name="generate",
-    help="Generate deployment artifacts (Terraform, Docker, pipelines).",
+    help="Generate deployment artifacts (Docker).",
     no_args_is_help=True,
 )
 app.add_typer(generate_app, name="generate")
@@ -186,53 +165,6 @@ app.add_typer(auth_app, name="auth")
 # Import and register config CLI
 from geronimo.cli.config_cmd import config_app
 app.add_typer(config_app, name="config")
-
-
-@generate_app.command("terraform")
-def generate_terraform(
-    config_path: str = typer.Option(
-        "geronimo.yaml",
-        "--config",
-        "-c",
-        help="Path to geronimo.yaml configuration file.",
-    ),
-    output_dir: str = typer.Option(
-        "infrastructure",
-        "--output",
-        "-o",
-        help="Output directory for Terraform files.",
-    ),
-) -> None:
-    """Generate Terraform infrastructure files.
-
-    Creates modular Terraform configuration for:
-    - ECR repository
-    - ECS Fargate task and service
-    - Application Load Balancer
-    - CloudWatch logging and monitoring
-    """
-    from geronimo.config.loader import load_config
-    from geronimo.generators.terraform import TerraformGenerator
-
-    console.print("\n[bold blue]Generating Terraform...[/bold blue]")
-
-    try:
-        config = load_config(config_path)
-        generator = TerraformGenerator(config=config, output_dir=output_dir)
-        files = generator.generate()
-
-        console.print(f"[green]✓ Generated {len(files)} Terraform files:[/green]")
-        for f in files:
-            console.print(f"  • {f}")
-
-    except FileNotFoundError:
-        console.print(
-            f"[bold red]Error:[/bold red] Config file not found: {config_path}"
-        )
-        raise typer.Exit(code=1)
-    except Exception as e:
-        console.print(f"[bold red]Error:[/bold red] {e}")
-        raise typer.Exit(code=1)
 
 
 @generate_app.command("dockerfile")
@@ -277,75 +209,6 @@ def generate_dockerfile(
     except Exception as e:
         console.print(f"[bold red]Error:[/bold red] {e}")
         raise typer.Exit(code=1)
-
-
-@generate_app.command("pipeline")
-def generate_pipeline(
-    config_path: str = typer.Option(
-        "geronimo.yaml",
-        "--config",
-        "-c",
-        help="Path to geronimo.yaml configuration file.",
-    ),
-    output_path: str = typer.Option(
-        "azure-pipelines.yaml",
-        "--output",
-        "-o",
-        help="Output path for pipeline file.",
-    ),
-) -> None:
-    """Generate CI/CD pipeline configuration.
-
-    Creates Azure DevOps pipeline YAML with:
-    - Build and test stage
-    - Security scanning
-    - Multi-environment deployments
-    - Approval gates
-    """
-    from geronimo.config.loader import load_config
-    from geronimo.generators.pipeline import PipelineGenerator
-
-    console.print("\n[bold blue]Generating pipeline...[/bold blue]")
-
-    try:
-        config = load_config(config_path)
-        generator = PipelineGenerator(config=config, output_path=output_path)
-        generator.generate()
-
-        console.print(f"[green]✓ Generated pipeline:[/green] {output_path}")
-
-    except FileNotFoundError:
-        console.print(
-            f"[bold red]Error:[/bold red] Config file not found: {config_path}"
-        )
-        raise typer.Exit(code=1)
-    except Exception as e:
-        console.print(f"[bold red]Error:[/bold red] {e}")
-        raise typer.Exit(code=1)
-
-
-@generate_app.command("all")
-def generate_all(
-    config_path: str = typer.Option(
-        "geronimo.yaml",
-        "--config",
-        "-c",
-        help="Path to geronimo.yaml configuration file.",
-    ),
-) -> None:
-    """Generate all deployment artifacts.
-
-    Generates Terraform, Dockerfile, and CI/CD pipeline in one command.
-    """
-    console.print("\n[bold blue]Generating all artifacts...[/bold blue]")
-
-    # Call individual generators
-    generate_terraform(config_path=config_path, output_dir="infrastructure")
-    generate_dockerfile(config_path=config_path, output_path="Dockerfile")
-    generate_pipeline(config_path=config_path, output_path="azure-pipelines.yaml")
-
-    console.print("\n[bold green]✓ All artifacts generated successfully![/bold green]")
-
 
 
 # ============================================================================

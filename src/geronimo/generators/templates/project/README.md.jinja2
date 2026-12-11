@@ -22,8 +22,6 @@ uv run pytest
 ├── geronimo.yaml          # Deployment configuration
 ├── pyproject.toml         # Python project config
 ├── Dockerfile             # Container definition
-├── azure-pipelines.yaml   # CI/CD pipeline
-├── infrastructure/        # Terraform files
 ├── src/
 │   └── {{ project_name_snake }}/
 │       ├── sdk/           # Geronimo SDK definitions
@@ -41,9 +39,9 @@ uv run pytest
 ## Deployment
 
 ```bash
-# Generate all deployment artifacts
-geronimo generate all
+# Authenticate with Geronimo Cloud
+geronimo auth login
 
-# Deploy infrastructure
-cd infrastructure && terraform apply
+# Deploy to Geronimo Cloud
+geronimo deploy up --project {{ project_name }}
 ```

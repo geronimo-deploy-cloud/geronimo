@@ -7,7 +7,7 @@ from typer.testing import CliRunner
 from geronimo.cli.main import app
 
 def test_init_validate_generate_workflow(tmp_path: Path):
-    """Test the full init -> validate -> generate all workflow."""
+    """Test the full init -> validate -> generate dockerfile workflow."""
     runner = CliRunner()
     
     # Run init
@@ -31,14 +31,13 @@ def test_init_validate_generate_workflow(tmp_path: Path):
         result = runner.invoke(app, ["validate"])
         assert result.exit_code == 0, f"Validate failed: {result.output}"
         
-        # Run generate all
-        result = runner.invoke(app, ["generate", "all"])
+        # Run generate dockerfile
+        result = runner.invoke(app, ["generate", "dockerfile"])
         assert result.exit_code == 0, f"Generate failed: {result.output}"
-        
+
         # Verify artifacts
-        assert (project_dir / "infrastructure" / "main.tf").exists()
         assert (project_dir / "Dockerfile").exists()
-        assert (project_dir / "azure-pipelines.yaml").exists()
+        assert (project_dir / ".dockerignore").exists()
     finally:
         # Back out of the dir to avoid issues with other tests
         os.chdir(orig_cwd)

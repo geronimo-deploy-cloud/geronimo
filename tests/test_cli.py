@@ -56,55 +56,6 @@ class TestCLIInit:
         assert (temp_dir / "test-project" / "geronimo.yaml").exists()
         assert (temp_dir / "test-project" / "pyproject.toml").exists()
 
-    def test_init_creates_project_with_target(self, temp_dir):
-        """Test init with --target flag creates project structure."""
-        result = runner.invoke(
-            app,
-            [
-                "init",
-                "--name", "target-test",
-                "--target", "aws",
-                "--template", "realtime",
-                "--output", str(temp_dir),
-            ],
-        )
-        
-        assert result.exit_code == 0
-        assert (temp_dir / "target-test").exists()
-        assert (temp_dir / "target-test" / "pyproject.toml").exists()
-
-    def test_init_invalid_target(self, temp_dir):
-        """Test init with invalid target fails."""
-        result = runner.invoke(
-            app,
-            [
-                "init",
-                "--name", "bad-target",
-                "--target", "invalid-target",
-                "--template", "realtime",
-                "--output", str(temp_dir),
-            ],
-        )
-        
-        assert result.exit_code == 1
-        assert "Invalid target" in result.output
-
-    def test_init_target_in_output(self, temp_dir):
-        """Test init with target prints target in output."""
-        result = runner.invoke(
-            app,
-            [
-                "init",
-                "--name", "target-output-test",
-                "--target", "gcp",
-                "--template", "realtime",
-                "--output", str(temp_dir),
-            ],
-        )
-        
-        assert result.exit_code == 0
-        assert "Target: gcp" in result.output
-
     def test_init_realtime_creates_sdk_files(self, temp_dir):
         """Test realtime template creates SDK endpoint and app.py."""
         result = runner.invoke(
@@ -295,179 +246,64 @@ class TestCLIInit:
         assert "batch pipeline" not in readme.lower()
 
 
-class TestCLIPulumiDeps:
-    """Tests for Pulumi dependency scaffolding based on deploy target."""
 
-    def _get_pyproject_deps(self, temp_dir, project_name: str) -> str:
-        """Helper to read pyproject.toml contents."""
-        return (temp_dir / project_name / "pyproject.toml").read_text()
+    def _run_init(self, temp_dir, name, template, extra_args=None):
+        args = ["init", "--name", name, "--template", template, "--output", str(temp_dir)]
+        if extra_args:
+            args.extend(extra_args)
+        return runner.invoke(app, args)
 
-    def test_init_aws_target_includes_pulumi(self, temp_dir):
-        """Test --target aws adds pulumi and pulumi-aws to dependencies."""
-        result = runner.invoke(
-            app,
-            [
-                "init",
-                "--name", "aws-pulumi-test",
-                "--target", "aws",
-                "--template", "realtime",
-                "--output", str(temp_dir),
-            ],
-        )
-        
+    def test_init_rejects_target_flag(self, temp_dir):
+        """Test init rejects the removed --target flag."""
+        result = self._run_init(temp_dir, "demo", "realtime", ["--target", "aws"])
+        assert result.exit_code != 0
+        assert "--target" in result.output
+
+    def test_init_realtime_readme_gdc_deploy(self, temp_dir):
+        """Realtime README lists GDC deploy commands and no legacy infrastructure."""
+        result = self._run_init(temp_dir, "readme-rt", "realtime")
         assert result.exit_code == 0
-        pyproject = self._get_pyproject_deps(temp_dir, "aws-pulumi-test")
-        
-        assert re.search(r'"pulumi>=3\.100\.0"', pyproject)
-        assert re.search(r'"pulumi-aws>=9\.0\.0"', pyproject)
+        readme = (temp_dir / "readme-rt" / "README.md").read_text()
+        assert "geronimo auth login" in readme
+        assert "geronimo deploy up" in readme
+        assert "terraform" not in readme.lower()
+        assert "azure-pipelines" not in readme.lower()
+        assert "step-functions" not in readme.lower()
 
-    def test_init_gcp_target_includes_pulumi(self, temp_dir):
-        """Test --target gcp adds pulumi and pulumi-gcp to dependencies."""
-        result = runner.invoke(
-            app,
-            [
-                "init",
-                "--name", "gcp-pulumi-test",
-                "--target", "gcp",
-                "--template", "realtime",
-                "--output", str(temp_dir),
-            ],
-        )
-        
+    def test_init_batch_readme_gdc_deploy(self, temp_dir):
+        """Batch README lists GDC deploy commands and no legacy infrastructure."""
+        result = self._run_init(temp_dir, "readme-batch", "batch")
         assert result.exit_code == 0
-        pyproject = self._get_pyproject_deps(temp_dir, "gcp-pulumi-test")
-        
-        assert re.search(r'"pulumi>=3\.100\.0"', pyproject)
-        assert re.search(r'"pulumi-gcp>=8\.0\.0"', pyproject)
+        readme = (temp_dir / "readme-batch" / "README.md").read_text()
+        assert "geronimo auth login" in readme
+        assert "geronimo deploy up" in readme
+        assert "terraform" not in readme.lower()
+        assert "azure-pipelines" not in readme.lower()
+        assert "step-functions" not in readme.lower()
 
-    def test_init_azure_target_includes_pulumi(self, temp_dir):
-        """Test --target azure adds pulumi and pulumi-azure-native to dependencies."""
-        result = runner.invoke(
-            app,
-            [
-                "init",
-                "--name", "azure-pulumi-test",
-                "--target", "azure",
-                "--template", "realtime",
-                "--output", str(temp_dir),
-            ],
-        )
-        
+    def test_init_excludes_pulumi_deps_realtime(self, temp_dir):
+        """Realtime init does NOT include pulumi dependencies."""
+        result = self._run_init(temp_dir, "no-pulumi-rt", "realtime")
         assert result.exit_code == 0
-        pyproject = self._get_pyproject_deps(temp_dir, "azure-pulumi-test")
-        
-        assert re.search(r'"pulumi>=3\.100\.0"', pyproject)
-        assert re.search(r'"pulumi-azure-native>=2\.0\.0"', pyproject)
-
-    def test_init_gdc_target_excludes_pulumi(self, temp_dir):
-        """Test --target gdc (default) does NOT include pulumi dependencies."""
-        result = runner.invoke(
-            app,
-            [
-                "init",
-                "--name", "gdc-no-pulumi",
-                "--target", "gdc",
-                "--template", "realtime",
-                "--output", str(temp_dir),
-            ],
-        )
-        
-        assert result.exit_code == 0
-        pyproject = self._get_pyproject_deps(temp_dir, "gdc-no-pulumi")
-        
-        # Check for actual dependency declarations, not substring matches in project name
+        pyproject = (temp_dir / "no-pulumi-rt" / "pyproject.toml").read_text()
         pulumi_dep_pattern = re.compile(r'"pulumi[-\w]*[><=!]', re.IGNORECASE)
-        assert not pulumi_dep_pattern.search(pyproject), "GDC target should not include pulumi dependencies"
+        assert not pulumi_dep_pattern.search(pyproject), "init should not include pulumi dependencies"
 
-    def test_init_default_target_excludes_pulumi(self, temp_dir):
-        """Test omitting --target (defaults to gdc) does NOT include pulumi."""
-        result = runner.invoke(
-            app,
-            [
-                "init",
-                "--name", "default-no-pulumi",
-                "--template", "realtime",
-                "--output", str(temp_dir),
-            ],
-        )
-        
+    def test_init_excludes_pulumi_deps_batch(self, temp_dir):
+        """Batch init does NOT include pulumi dependencies."""
+        result = self._run_init(temp_dir, "no-pulumi-batch", "batch")
         assert result.exit_code == 0
-        pyproject = self._get_pyproject_deps(temp_dir, "default-no-pulumi")
-        
-        # Check for actual dependency declarations, not substring matches in project name
+        pyproject = (temp_dir / "no-pulumi-batch" / "pyproject.toml").read_text()
         pulumi_dep_pattern = re.compile(r'"pulumi[-\w]*[><=!]', re.IGNORECASE)
-        assert not pulumi_dep_pattern.search(pyproject), "Default (gdc) target should not include pulumi dependencies"
+        assert not pulumi_dep_pattern.search(pyproject), "init should not include pulumi dependencies"
 
-    def test_init_aws_batch_target_includes_pulumi(self, temp_dir):
-        """Test --target aws with batch template includes pulumi deps."""
-        result = runner.invoke(
-            app,
-            [
-                "init",
-                "--name", "aws-batch-pulumi",
-                "--target", "aws",
-                "--template", "batch",
-                "--output", str(temp_dir),
-            ],
-        )
-        
+    def test_init_excludes_pulumi_deps_both(self, temp_dir):
+        """Both-template init does NOT include pulumi dependencies."""
+        result = self._run_init(temp_dir, "no-pulumi-both", "both")
         assert result.exit_code == 0
-        pyproject = self._get_pyproject_deps(temp_dir, "aws-batch-pulumi")
-        
-        assert re.search(r'"pulumi>=3\.100\.0"', pyproject)
-        assert re.search(r'"pulumi-aws>=9\.0\.0"', pyproject)
-        # Also check batch deps are still present
-        assert "metaflow" in pyproject
-
-    def test_init_aws_both_template_includes_pulumi(self, temp_dir):
-        """Test --target aws with 'both' template includes pulumi deps."""
-        result = runner.invoke(
-            app,
-            [
-                "init",
-                "--name", "aws-both-pulumi",
-                "--target", "aws",
-                "--template", "both",
-                "--output", str(temp_dir),
-            ],
-        )
-        
-        assert result.exit_code == 0
-        pyproject = self._get_pyproject_deps(temp_dir, "aws-both-pulumi")
-        
-        assert re.search(r'"pulumi>=3\.100\.0"', pyproject)
-        assert re.search(r'"pulumi-aws>=9\.0\.0"', pyproject)
-        # Also check both template deps
-        assert "fastapi" in pyproject
-        assert "metaflow" in pyproject
-
-    def test_init_aws_target_version_pin_convention(self, temp_dir):
-        """Test Pulumi deps use >= pinning convention matching other deps."""
-        result = runner.invoke(
-            app,
-            [
-                "init",
-                "--name", "version-pin-test",
-                "--target", "aws",
-                "--template", "realtime",
-                "--output", str(temp_dir),
-            ],
-        )
-        
-        assert result.exit_code == 0
-        pyproject = self._get_pyproject_deps(temp_dir, "version-pin-test")
-        
-        # All deps should use >= pinning, not exact pins or unpinned
-        # Find all dependency lines
-        dep_lines = re.findall(r'"([^"]+)"', pyproject)
-        for dep in dep_lines:
-            # Skip project name and version strings
-            if dep in ("aws-pulumi-test", "version-pin-test"):
-                continue
-            # Pulumi deps should use >=
-            if "pulumi" in dep.lower():
-                assert ">=" in dep, f"Pulumi dep '{dep}' should use >= pinning"
-
+        pyproject = (temp_dir / "no-pulumi-both" / "pyproject.toml").read_text()
+        pulumi_dep_pattern = re.compile(r'"pulumi[-\w]*[><=!]', re.IGNORECASE)
+        assert not pulumi_dep_pattern.search(pyproject), "init should not include pulumi dependencies"
 
 
 
@@ -643,10 +479,13 @@ class TestCLIGenerate:
     """Tests for generate commands."""
 
     def test_generate_help(self):
-        """Test generate --help."""
+        """Test generate --help lists dockerfile only."""
         result = runner.invoke(app, ["generate", "--help"])
         assert result.exit_code == 0
-        assert "terraform" in result.output.lower() or "Generate" in result.output
+        assert "dockerfile" in result.output.lower()
+        assert "terraform" not in result.output.lower()
+        assert "pipeline" not in result.output.lower()
+        assert not re.search(r'\ball\b', result.output, re.IGNORECASE)
 
 
 class TestCLIDeploy:

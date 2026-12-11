@@ -165,6 +165,7 @@ class Feature:
         self._name: Optional[str] = None
         self._args: Optional[Tuple[Any, ...]] = args
         self._kwargs: Optional[dict[str, Any]] = kwargs
+        self._migrate_state()
     
     dtype: Literal["numeric", "categorical", "text", "derived"]
     """Feature data type."""
@@ -211,6 +212,30 @@ class Feature:
         self._name = name
         if self.source_column is None and self.source_columns is None:
             self.source_column = name
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        """Restore instance state, migrating from pre-0.5.0 pickle layouts.
+
+        Older versions of Geronimo stored the derived feature function under
+        the public ``derived_feature_fn`` attribute (and did not have
+        ``data_type``/``required``/``default``/``_args``/``_kwargs``). Without
+        migration, unpickling such an artifact leaves the instance missing
+        ``_derived_feature_fn``, so the ``derived_feature_fn`` property raises
+        ``AttributeError`` at transform time.
+        """
+        self.__dict__.update(state)
+        self._migrate_state()
+
+    def _migrate_state(self) -> None:
+        """Fill in attributes from older pickle layouts with current defaults."""
+        d = self.__dict__
+        if "_derived_feature_fn" not in d and "derived_feature_fn" in d:
+            d["_derived_feature_fn"] = d.pop("derived_feature_fn")
+        d.setdefault("data_type", None)
+        d.setdefault("required", True)
+        d.setdefault("default", None)
+        d.setdefault("_args", None)
+        d.setdefault("_kwargs", None)
 
     def _bind_derived_fn(
         self,

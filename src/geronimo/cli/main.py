@@ -413,7 +413,7 @@ def validate(
 
 deploy_app = typer.Typer(
     name="deploy",
-    help="Deploy infrastructure using Pulumi (requires: pip install geronimo[pulumi]).",
+    help="Deploy infrastructure to Geronimo Cloud.",
     no_args_is_help=True,
 )
 app.add_typer(deploy_app, name="deploy")
@@ -427,12 +427,6 @@ def deploy_up(
         "-p",
         help="Project name.",
     ),
-    target: str = typer.Option(
-        "aws",
-        "--target",
-        "-t",
-        help="Cloud target (aws, gcp, azure, gdc).",
-    ),
     region: str = typer.Option(
         "us-east-1",
         "--region",
@@ -445,57 +439,40 @@ def deploy_up(
         "-c",
         help="Specific component to deploy (artifacts, serving, batch).",
     ),
-    stack: str = typer.Option(
-        "dev",
-        "--stack",
-        "-s",
-        help="Pulumi stack name.",
-    ),
     wait: bool = typer.Option(
         True,
         "--wait/--no-wait",
         help="Wait for deployment to complete.",
     ),
 ) -> None:
-    """Deploy infrastructure to the cloud.
-    
-    Requires Pulumi: pip install geronimo[pulumi]
-    
+    """Deploy infrastructure to Geronimo Cloud.
+
     Examples:
-        geronimo deploy up --project iris --target aws
+        geronimo deploy up --project iris
         geronimo deploy up --project iris --component artifacts
     """
     from geronimo.deploy import DeploymentConfig, deploy
-    from geronimo.deploy.targets import PulumiNotInstalledError
-    
-    console.print(f"\n[bold blue]Deploying {project} to {target}...[/bold blue]")
-    
+
+    console.print(f"\n[bold blue]Deploying {project} to Geronimo Cloud...[/bold blue]")
+
     try:
         config = DeploymentConfig(
             project=project,
-            target=target,
+            target="gdc",
             region=region,
-            stack_name=stack,
         )
-        
+
         result = deploy(config, component=component, wait=wait)
-        
+
         console.print(
             Panel(
                 f"[green]✓ Deployment complete![/green]\n\n"
-                f"Stack: {stack}\n"
                 f"Outputs:\n" + "\n".join(f"  {k}: {v}" for k, v in result.get("outputs", {}).items()),
                 title="Deployment Success",
                 border_style="green",
             )
         )
-        
-    except PulumiNotInstalledError as e:
-        console.print(f"[bold yellow]Warning:[/bold yellow] {e}")
-        console.print("\nAlternatives:")
-        console.print("  1. Install Pulumi: [cyan]pip install geronimo[pulumi][/cyan]")
-        console.print("  2. Generate static IaC: [cyan]geronimo generate terraform[/cyan]")
-        raise typer.Exit(code=1)
+
     except Exception as e:
         console.print(f"[bold red]Error:[/bold red] {e}")
         raise typer.Exit(code=1)
@@ -509,18 +486,6 @@ def deploy_destroy(
         "-p",
         help="Project name.",
     ),
-    target: str = typer.Option(
-        "aws",
-        "--target",
-        "-t",
-        help="Cloud target.",
-    ),
-    stack: str = typer.Option(
-        "dev",
-        "--stack",
-        "-s",
-        help="Pulumi stack name.",
-    ),
     force: bool = typer.Option(
         False,
         "--force",
@@ -533,20 +498,19 @@ def deploy_destroy(
     Removes all resources created by 'deploy up'.
     """
     if not force:
-        confirm = typer.confirm(f"Destroy all resources for {project}/{stack}?")
+        confirm = typer.confirm(f"Destroy all resources for {project}?")
         if not confirm:
             console.print("[yellow]Aborted.[/yellow]")
             raise typer.Exit()
-    
-    console.print(f"\n[bold red]Destroying {project}/{stack}...[/bold red]")
-    
+
+    console.print(f"\n[bold red]Destroying {project}...[/bold red]")
+
     try:
         from geronimo.deploy import destroy, DeploymentConfig
-        
+
         config = DeploymentConfig(
             project=project,
-            target=target,
-            stack_name=stack,
+            target="gdc",
         )
         
         destroy(config)

@@ -647,3 +647,23 @@ class TestCLIGenerate:
         result = runner.invoke(app, ["generate", "--help"])
         assert result.exit_code == 0
         assert "terraform" in result.output.lower() or "Generate" in result.output
+
+
+class TestCLIDeploy:
+    """Tests for deploy commands."""
+
+    def test_deploy_up_help_omits_target_and_stack(self):
+        """Test deploy up --help omits --target and --stack."""
+        result = runner.invoke(app, ["deploy", "up", "--help"])
+        assert result.exit_code == 0
+        output = _strip_ansi(result.output)
+        assert "--target" not in output
+        assert "--stack" not in output
+
+    def test_deploy_destroy_help_omits_target_and_stack(self):
+        """Test deploy destroy --help omits --target and --stack."""
+        result = runner.invoke(app, ["deploy", "destroy", "--help"])
+        assert result.exit_code == 0
+        output = _strip_ansi(result.output)
+        assert "--target" not in output
+        assert "--stack" not in output

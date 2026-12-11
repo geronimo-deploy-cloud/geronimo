@@ -1,16 +1,12 @@
 """Geronimo Deploy Module.
 
-This module provides the necessary tooling to deploy infrastructure and applications
-to cloud providers using Infrastructure as Code (IaC). It primarily integrates with
-Pulumi's Automation API to programmatically manage cloud resources.
+This module provides the necessary tooling to deploy applications to Geronimo Cloud.
+It manages the Geronimo Cloud managed service for infrastructure and deployments.
 
 It allows you to:
-- Define infrastructure resources (S3 buckets, EC2 instances, SageMaker endpoints)
-- Deploy entire stacks with a single Python command
+- Define infrastructure resources and deploy entire stacks with a single Python command
 - Manage deployment state and targeted environments (dev/stage/prod)
 - Destroy resources when no longer needed
-
-Note: Pulumi is an optional dependency. Install it with `pip install geronimo[pulumi]`.
 """
 
 from geronimo.deploy.config import DeploymentConfig

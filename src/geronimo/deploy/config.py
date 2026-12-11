@@ -35,14 +35,14 @@ class DeploymentConfig(BaseModel):
     Example:
         config = DeploymentConfig(
             project="iris-classifier",
-            target="aws",
+            target="gdc",
             region="us-west-2",
         )
     """
     
     project: str
     version: str = "1.0.0"
-    target: Literal["aws", "gcp", "azure", "gdc"] = "gdc"
+    target: Literal["gdc"] = "gdc"
     region: str = "us-east-1"
     
     # Component configs
@@ -50,5 +50,3 @@ class DeploymentConfig(BaseModel):
     serving: Optional[ServingConfig] = None
     batch: Optional[BatchConfig] = None
     
-    # Pulumi settings
-    stack_name: str = "dev"

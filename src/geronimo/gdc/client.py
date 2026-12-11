@@ -114,13 +114,17 @@ class GeronimoCloudClient:
             return resp.json()
 
     def get_active_deployment(self, project_name: str) -> Optional[str]:
-        """Get the ID of the active deployment for a project."""
+        """Get the ID of the running deployment for a project.
+
+        GDC's GET /deployments returns all of the current user's deployments
+        with no project filter, so the client must filter client-side.
+        """
         with api_client(self.api_url, self.headers, operation="get_deployments") as client:
-            resp = client.get("/deployments", params={"project": project_name})
+            resp = client.get("/deployments")
             resp.raise_for_status()
             deployments = resp.json().get("deployments", [])
             for dep in deployments:
-                if dep.get("status") == "active":
+                if dep.get("project_name") == project_name and dep.get("status") == "running":
                     return dep.get("id")
             return None
 
@@ -129,13 +133,16 @@ class GeronimoCloudClient:
         with api_client(self.api_url, self.headers, operation="get_logs") as client:
             resp = client.get(f"/deployments/{deployment_id}/logs")
             resp.raise_for_status()
-            return resp.text
+            return "\n".join(resp.json().get("logs", []))
 
     def teardown(self, deployment_id: str) -> Dict[str, Any]:
         """Teardown a deployment."""
         with api_client(self.api_url, self.headers, operation="teardown") as client:
             resp = client.delete(f"/deployments/{deployment_id}")
             resp.raise_for_status()
+            # GDC deletes return 204 No Content with no body.
+            if resp.status_code == 204:
+                return {}
             return resp.json()
 
     def sync_keys(self, keys: list[Dict[str, Any]]) -> Dict[str, Any]:

@@ -53,12 +53,6 @@ deployment:
     variables: {}
 batch:
   enabled: true
-  backend: step-functions
-  step_functions:
-    object_store_root: s3://metaflow-data
-  airflow:
-    connection_id: astronomer_default
-    namespace: default
   jobs:
   - name: iris-batch-scoring
     flow_file: src/iris_batch/flow.py

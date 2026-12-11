@@ -93,24 +93,17 @@ class ScalingConfig(BaseModel):
 class InfrastructureConfig(BaseModel):
     """Infrastructure resource configuration."""
 
+    model_config = ConfigDict(extra="forbid")
+
     cpu: int = Field(
         default=512,
-        description="CPU units (256, 512, 1024, 2048, 4096)",
+        description="CPU units",
     )
     memory: int = Field(
         default=1024,
         description="Memory in MB",
     )
     scaling: ScalingConfig = Field(default_factory=ScalingConfig)
-    vpc_id: Optional[str] = Field(
-        default=None, description="VPC ID (supports ${ENV_VAR} interpolation)"
-    )
-    subnets: Optional[list[str]] = Field(
-        default=None, description="Subnet IDs for deployment"
-    )
-    security_groups: Optional[list[str]] = Field(
-        default=None, description="Security group IDs"
-    )
     gpu: Optional[str] = Field(
         default=None, description="Requested GPU type, e.g. nvidia-tesla-t4"
     )
@@ -237,6 +230,8 @@ class EnvironmentConfig(BaseModel):
 class DeploymentConfig(BaseModel):
     """Deployment pipeline configuration."""
 
+    model_config = ConfigDict(extra="forbid")
+
     environments: list[EnvironmentConfig] = Field(
         default_factory=lambda: [
             EnvironmentConfig(name="dev", auto_deploy=True),
@@ -244,17 +239,6 @@ class DeploymentConfig(BaseModel):
         ],
         description="Deployment environments",
     )
-    container_registry: Optional[str] = Field(
-        default=None,
-        description="Container registry URL (auto-generated if not provided)",
-    )
-
-
-class BatchBackend(str, Enum):
-    """Batch job deployment backends."""
-
-    STEP_FUNCTIONS = "step-functions"
-    AIRFLOW = "airflow"
 
 
 class BatchJobConfig(BaseModel):
@@ -269,42 +253,12 @@ class BatchJobConfig(BaseModel):
     memory: int = Field(default=8192, description="Memory in MB")
 
 
-class StepFunctionsConfig(BaseModel):
-    """AWS Step Functions backend configuration."""
-
-    object_store_root: str = Field(
-        default="s3://metaflow-data",
-        description="Object storage root for Metaflow artifacts",
-        alias="s3_root",
-    )
-    batch_queue: Optional[str] = Field(
-        default=None, description="AWS Batch queue name"
-    )
-
-
-class AirflowConfig(BaseModel):
-    """Astronomer Airflow backend configuration."""
-
-    connection_id: str = Field(
-        default="astronomer_default",
-        description="Airflow connection ID",
-    )
-    namespace: str = Field(
-        default="default",
-        description="Kubernetes namespace for pod operators",
-    )
-
-
 class BatchConfig(BaseModel):
     """Batch job configuration."""
 
+    model_config = ConfigDict(extra="forbid")
+
     enabled: bool = Field(default=False, description="Enable batch job generation")
-    backend: BatchBackend = Field(
-        default=BatchBackend.STEP_FUNCTIONS,
-        description="Deployment backend (step-functions or airflow)",
-    )
-    step_functions: StepFunctionsConfig = Field(default_factory=StepFunctionsConfig)
-    airflow: AirflowConfig = Field(default_factory=AirflowConfig)
     jobs: list[BatchJobConfig] = Field(
         default_factory=list, description="Batch job definitions"
     )

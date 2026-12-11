@@ -87,29 +87,13 @@ class TestResourceSizingRule:
     """Tests for ResourceSizingRule."""
 
     def test_valid_combination(self, valid_config):
-        """Test valid CPU/memory combinations pass."""
+        """Test positive CPU/memory values pass."""
         rule = ResourceSizingRule()
         result = rule.validate(valid_config)
         assert result.passed is True
 
-    def test_invalid_cpu(self):
-        """Test invalid CPU values fail."""
-        config = GeronimoConfig(
-            project=ProjectConfig(name="test", version="1.0.0"),
-            model=ModelConfig(
-                type=ModelType.REALTIME,
-                framework=MLFramework.SKLEARN,
-                artifact_path="model.joblib",
-            ),
-            infrastructure=InfrastructureConfig(cpu=123, memory=512),
-        )
-        rule = ResourceSizingRule()
-        result = rule.validate(config)
-        assert result.passed is False
-        assert "CPU" in result.message
-
-    def test_invalid_memory_for_cpu(self):
-        """Test invalid memory for given CPU fails."""
+    def test_non_fargate_pair_passes(self):
+        """Test non-Fargate pairs pass (any positive cpu/memory)."""
         config = GeronimoConfig(
             project=ProjectConfig(name="test", version="1.0.0"),
             model=ModelConfig(
@@ -118,6 +102,53 @@ class TestResourceSizingRule:
                 artifact_path="model.joblib",
             ),
             infrastructure=InfrastructureConfig(cpu=256, memory=8192),
+        )
+        rule = ResourceSizingRule()
+        result = rule.validate(config)
+        assert result.passed is True
+
+    def test_non_positive_cpu_fails(self):
+        """Test non-positive CPU values fail."""
+        config = GeronimoConfig(
+            project=ProjectConfig(name="test", version="1.0.0"),
+            model=ModelConfig(
+                type=ModelType.REALTIME,
+                framework=MLFramework.SKLEARN,
+                artifact_path="model.joblib",
+            ),
+            infrastructure=InfrastructureConfig(cpu=0, memory=512),
+        )
+        rule = ResourceSizingRule()
+        result = rule.validate(config)
+        assert result.passed is False
+        assert "CPU" in result.message
+
+    def test_negative_cpu_fails(self):
+        """Test negative CPU values fail."""
+        config = GeronimoConfig(
+            project=ProjectConfig(name="test", version="1.0.0"),
+            model=ModelConfig(
+                type=ModelType.REALTIME,
+                framework=MLFramework.SKLEARN,
+                artifact_path="model.joblib",
+            ),
+            infrastructure=InfrastructureConfig(cpu=-256, memory=512),
+        )
+        rule = ResourceSizingRule()
+        result = rule.validate(config)
+        assert result.passed is False
+        assert "CPU" in result.message
+
+    def test_non_positive_memory_fails(self):
+        """Test non-positive memory values fail."""
+        config = GeronimoConfig(
+            project=ProjectConfig(name="test", version="1.0.0"),
+            model=ModelConfig(
+                type=ModelType.REALTIME,
+                framework=MLFramework.SKLEARN,
+                artifact_path="model.joblib",
+            ),
+            infrastructure=InfrastructureConfig(cpu=512, memory=0),
         )
         rule = ResourceSizingRule()
         result = rule.validate(config)

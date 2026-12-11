@@ -4,7 +4,7 @@ The validation module ensures that the project configuration (`geronimo.yaml`) i
 and compliant with deployment requirements before any infrastructure is provisioned.
 
 It checks for:
-- Resource sizing (valid Fargate CPU/Memory combinations)
+- Resource sizing (positive CPU/Memory values)
 - Scaling policies (min/max instances)
 - Naming conventions (project and environment names)
 - Structural integrity of the deployment config

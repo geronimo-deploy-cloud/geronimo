@@ -74,40 +74,26 @@ class ProjectNameRule(ValidationRule):
 
 
 class ResourceSizingRule(ValidationRule):
-    """Validates CPU and memory combinations are valid for Fargate."""
+    """Validates CPU and memory are positive values."""
 
     name = "Resource Sizing"
-    description = "CPU and memory must be valid Fargate combinations"
-
-    # Valid Fargate CPU/memory combinations
-    VALID_COMBINATIONS = {
-        256: [512, 1024, 2048],
-        512: [1024, 2048, 3072, 4096],
-        1024: [2048, 3072, 4096, 5120, 6144, 7168, 8192],
-        2048: list(range(4096, 16385, 1024)),
-        4096: list(range(8192, 30721, 1024)),
-        8192: list(range(16384, 61441, 4096)),
-        16384: list(range(32768, 122881, 8192)),
-    }
+    description = "CPU and memory must be positive"
 
     def validate(self, config: "GeronimoConfig") -> RuleResult:
         cpu = config.infrastructure.cpu
         memory = config.infrastructure.memory
 
-        if cpu not in self.VALID_COMBINATIONS:
-            valid_cpus = ", ".join(str(c) for c in sorted(self.VALID_COMBINATIONS.keys()))
+        if cpu <= 0:
             return RuleResult(
                 passed=False,
-                message=f"CPU value {cpu} is not valid. Must be one of: {valid_cpus}",
+                message=f"CPU value {cpu} is not valid. Must be positive",
                 rule_name=self.name,
             )
 
-        valid_memory = self.VALID_COMBINATIONS[cpu]
-        if memory not in valid_memory:
+        if memory <= 0:
             return RuleResult(
                 passed=False,
-                message=f"Memory {memory}MB is not valid for CPU {cpu}. "
-                f"Valid values: {min(valid_memory)}-{max(valid_memory)}MB",
+                message=f"Memory value {memory}MB is not valid. Must be positive",
                 rule_name=self.name,
             )
 

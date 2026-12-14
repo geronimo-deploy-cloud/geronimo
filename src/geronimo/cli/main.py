@@ -314,18 +314,15 @@ def deploy_up(
         geronimo deploy up --project iris
         geronimo deploy up --project iris --component artifacts
     """
-    from geronimo.deploy import DeploymentConfig, deploy
+    from geronimo.gdc.target import GeronimoCloudTarget
 
     console.print(f"\n[bold blue]Deploying {project} to Geronimo Cloud...[/bold blue]")
 
     try:
-        config = DeploymentConfig(
-            project=project,
-            target="gdc",
-            region=region,
+        result = GeronimoCloudTarget(project=project, region=region).deploy(
+            component=component,
+            wait=wait,
         )
-
-        result = deploy(config, component=component, wait=wait)
 
         console.print(
             Panel(
@@ -369,15 +366,10 @@ def deploy_destroy(
     console.print(f"\n[bold red]Destroying {project}...[/bold red]")
 
     try:
-        from geronimo.deploy import destroy, DeploymentConfig
+        from geronimo.gdc.target import GeronimoCloudTarget
 
-        config = DeploymentConfig(
-            project=project,
-            target="gdc",
-        )
-        
-        destroy(config)
-        
+        GeronimoCloudTarget(project=project).destroy()
+
         console.print("[green]✓ Resources destroyed.[/green]")
         
     except Exception as e:

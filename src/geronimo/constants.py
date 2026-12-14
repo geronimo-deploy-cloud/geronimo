@@ -7,7 +7,6 @@ MODULES = [
     "geronimo.cli",
     "geronimo.config",
     "geronimo.data_sources",
-    "geronimo.deploy",
     "geronimo.gdc",
     "geronimo.features",
     "geronimo.generators",

@@ -9,21 +9,28 @@ from pathlib import Path
 from typing import Dict, Any, Optional
 
 from geronimo.config.loader import load_config
-from geronimo.deploy.config import DeploymentConfig
 from geronimo.gdc.client import GeronimoCloudClient
 
 
 class GeronimoCloudTarget:
     """Deployment target for Geronimo Cloud."""
 
-    config: DeploymentConfig
-    """The deployment configuration."""
+    project: str
+    """The project name."""
+
+    region: str
+    """The cloud region."""
+
+    version: str
+    """The project version."""
 
     client: GeronimoCloudClient
     """Client for communicating with the cloud API."""
 
-    def __init__(self, config: DeploymentConfig):
-        self.config = config
+    def __init__(self, project: str, region: str = "us-east-1", version: str = "1.0.0"):
+        self.project = project
+        self.region = region
+        self.version = version
         self.client = GeronimoCloudClient()
 
     def deploy(self, component: Optional[str] = None, wait: bool = True) -> Dict[str, Any]:
@@ -36,7 +43,7 @@ class GeronimoCloudTarget:
         Returns:
             Deployment result with status and URLs.
         """
-        print(f"Deploying project '{self.config.project}' to Geronimo Cloud...")
+        print(f"Deploying project '{self.project}' to Geronimo Cloud...")
 
         # 1. Package Project
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -63,7 +70,7 @@ class GeronimoCloudTarget:
             # 2. Upload and Deploy
             try:
                 result = self.client.deploy_project(
-                    project_name=self.config.project,
+                    project_name=self.project,
                     config=self._deployment_config_payload(),
                     zip_path=zip_path
                 )
@@ -87,7 +94,12 @@ class GeronimoCloudTarget:
         (when present) so the GDC DeployerService and MonitoringService
         receive the schema they expect.
         """
-        payload = self.config.model_dump()
+        payload: Dict[str, Any] = {
+            "project": self.project,
+            "version": self.version,
+            "target": "gdc",
+            "region": self.region,
+        }
         yaml_path = Path("geronimo.yaml")
         if yaml_path.exists():
             yaml_cfg = load_config(yaml_path)
@@ -116,11 +128,11 @@ class GeronimoCloudTarget:
 
     def destroy(self) -> Dict[str, Any]:
         """Destroy cloud resources."""
-        print(f"Teardown requested for project '{self.config.project}'")
+        print(f"Teardown requested for project '{self.project}'")
         try:
-            deployment_id = self.client.get_active_deployment(self.config.project)
+            deployment_id = self.client.get_active_deployment(self.project)
             if not deployment_id:
-                raise RuntimeError(f"No active cloud deployment found for project '{self.config.project}'")
+                raise RuntimeError(f"No active cloud deployment found for project '{self.project}'")
                 
             return self.client.teardown(deployment_id)
         except Exception as e:

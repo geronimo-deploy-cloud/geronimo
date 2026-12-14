@@ -292,11 +292,10 @@ class TestGeronimoCloudTarget:
 
     @pytest.fixture
     def target(self):
-        from geronimo.deploy.config import DeploymentConfig
         from geronimo.gdc.target import GeronimoCloudTarget
 
         with patch("geronimo.gdc.target.GeronimoCloudClient"):
-            return GeronimoCloudTarget(DeploymentConfig(project="my-proj"))
+            return GeronimoCloudTarget(project="my-proj")
 
     @patch("geronimo.gdc.target.time.sleep")
     def test_wait_for_deployment_running(self, mock_sleep, target):
@@ -350,7 +349,12 @@ class TestGeronimoCloudTarget:
 
         payload = target._deployment_config_payload()
 
-        assert payload == target.config.model_dump()
+        assert payload == {
+            "project": "my-proj",
+            "version": "1.0.0",
+            "target": "gdc",
+            "region": "us-east-1",
+        }
         assert "infrastructure" not in payload
 
     def test_destroy_uses_active_deployment_and_teardown(self, target):

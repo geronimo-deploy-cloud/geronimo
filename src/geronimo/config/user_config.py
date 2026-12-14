@@ -21,11 +21,8 @@ USER_CONFIG_FILE = USER_CONFIG_DIR / "config.yaml"
 class ArtifactConfig:
     """Configuration for ArtifactStore defaults."""
     
-    backend: Literal["local", "s3", "gdc"] = "local"
+    backend: Literal["local", "gdc"] = "local"
     """Default storage backend."""
-
-    s3_bucket: Optional[str] = None
-    """Default S3 bucket (if backend is s3)."""
 
     base_path: str = "~/.geronimo/artifacts"
     """Default local base path (if backend is local)."""
@@ -75,7 +72,6 @@ def load_user_config() -> UserConfig:
         artifacts_data = data.get("artifacts", {})
         artifacts = ArtifactConfig(
             backend=artifacts_data.get("backend", "local"),
-            s3_bucket=artifacts_data.get("s3_bucket"),
             base_path=artifacts_data.get("base_path", "~/.geronimo/artifacts"),
         )
         
@@ -105,7 +101,6 @@ def save_user_config(config: UserConfig) -> None:
     data = {
         "artifacts": {
             "backend": config.artifacts.backend,
-            "s3_bucket": config.artifacts.s3_bucket,
             "base_path": config.artifacts.base_path,
         },
         "defaults": {
@@ -166,11 +161,12 @@ def set_config_value(key: str, value: str) -> bool:
     
     if section == "artifacts":
         if field_name == "backend":
-            if value not in ("local", "s3", "gdc"):
+            if value == "local":
+                config.artifacts.backend = "local"
+            elif value == "gdc":
+                config.artifacts.backend = "gdc"
+            else:
                 return False
-            config.artifacts.backend = value
-        elif field_name == "s3_bucket":
-            config.artifacts.s3_bucket = value
         elif field_name == "base_path":
             config.artifacts.base_path = value
         else:

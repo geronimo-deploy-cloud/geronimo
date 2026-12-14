@@ -192,3 +192,59 @@ class TestExampleConfigs:
         config = load_config("examples/iris-batch/geronimo.yaml")
         result = ValidationEngine().validate(config)
         assert result.is_valid is True, result.errors
+
+
+class TestUserConfig:
+    """Tests for global user config and CLI config commands."""
+
+    def test_artifact_config_has_no_s3_bucket(self):
+        from geronimo.config.user_config import ArtifactConfig
+
+        cfg = ArtifactConfig()
+        assert cfg.backend == "local"
+        assert not hasattr(cfg, "s3_bucket")
+
+        with pytest.raises(TypeError):
+            ArtifactConfig(s3_bucket="my-bucket")
+
+    def test_set_config_value_rejects_s3(self, tmp_path: Path, monkeypatch):
+        from geronimo.config import user_config
+
+        monkeypatch.setattr(user_config, "USER_CONFIG_DIR", tmp_path)
+        monkeypatch.setattr(user_config, "USER_CONFIG_FILE", tmp_path / "config.yaml")
+
+        assert user_config.set_config_value("artifacts.backend", "s3") is False
+        assert user_config.set_config_value("artifacts.s3_bucket", "my-bucket") is False
+        assert user_config.set_config_value("artifacts.backend", "gdc") is True
+        assert user_config.get_config_value("artifacts.backend") == "gdc"
+        assert user_config.set_config_value("artifacts.backend", "local") is True
+        assert user_config.get_config_value("artifacts.backend") == "local"
+
+    def test_config_cli_excludes_s3(self, tmp_path: Path, monkeypatch):
+        from typer.testing import CliRunner
+
+        from geronimo.cli import config_cmd
+        from geronimo.cli.main import app
+        from geronimo.config import user_config
+
+        config_file = tmp_path / "config.yaml"
+        monkeypatch.setattr(user_config, "USER_CONFIG_DIR", tmp_path)
+        monkeypatch.setattr(user_config, "USER_CONFIG_FILE", config_file)
+        monkeypatch.setattr(config_cmd, "USER_CONFIG_FILE", config_file)
+
+        runner = CliRunner()
+
+        init_res = runner.invoke(app, ["config", "init"], input="s3\n")
+        assert init_res.exit_code == 0
+        assert "Store artifacts in your S3 bucket" not in init_res.output
+        assert "Invalid backend: s3" in init_res.output
+        assert "S3 Bucket" not in init_res.output
+
+        show_res = runner.invoke(app, ["config", "show"])
+        assert show_res.exit_code == 0
+        assert "artifacts.s3_bucket" not in show_res.output
+
+        set_res = runner.invoke(app, ["config", "set", "artifacts.backend", "s3"])
+        assert set_res.exit_code == 1
+        assert "artifacts.s3_bucket" not in set_res.output
+        assert "local or gdc" in set_res.output

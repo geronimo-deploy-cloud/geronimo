@@ -29,7 +29,6 @@ CORE_DEPS = [
     "pydantic>=2.5.0",
     "numpy>=1.24.0",
     "pandas>=2.0.0",
-    "boto3>=1.34.0",
 ]
 
 REALTIME_DEPS = [
@@ -210,7 +209,6 @@ class ProjectGenerator(BaseGenerator):
             infrastructure=infrastructure,
             monitoring=MonitoringConfig(
                 metrics=metrics,
-                dashboard_enabled=True,
             ),
             deployment=DeploymentConfig(
                 environments=[

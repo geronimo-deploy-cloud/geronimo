@@ -1,7 +1,7 @@
 """Metrics collection and schema for model monitoring.
 
-Defines the metrics schema and provides collectors for pushing
-metrics to CloudWatch or other backends.
+Defines the metrics schema and provides collectors for publishing
+metrics to local logging or custom backends.
 """
 
 from dataclasses import dataclass, field
@@ -75,14 +75,14 @@ class MetricsBuffer:
 class MetricsCollector:
     """Collects and publishes metrics for ML model monitoring.
 
-    Supports multiple backends (CloudWatch, local file, etc.).
+    Supports multiple backends (local logging, none).
     """
 
     def __init__(
         self,
         project_name: str,
         environment: str = "dev",
-        backend: str = "cloudwatch",
+        backend: str = "local",
         buffer_size: int = 100,
     ) -> None:
         """Initialize the metrics collector.
@@ -90,7 +90,7 @@ class MetricsCollector:
         Args:
             project_name: Name of the project (used as namespace).
             environment: Deployment environment.
-            backend: Metrics backend ('cloudwatch', 'local', 'none').
+            backend: Metrics backend ('local', 'none').
             buffer_size: Max metrics to buffer before auto-flush.
         """
         self.project_name = project_name
@@ -114,7 +114,7 @@ class MetricsCollector:
         Args:
             metric_type: Type of metric.
             value: Metric value.
-            unit: CloudWatch unit (Count, Seconds, Percent, etc.).
+            unit: Metric unit (Count, Seconds, Percent, etc.).
             dimensions: Additional dimensions.
         """
         all_dimensions = {**self._default_dimensions}
@@ -153,56 +153,11 @@ class MetricsCollector:
         if not metrics:
             return 0
 
-        if self.backend == "cloudwatch":
-            self._publish_to_cloudwatch(metrics)
-        elif self.backend == "local":
+        if self.backend == "local":
             self._publish_to_local(metrics)
         # 'none' backend discards metrics (useful for testing)
 
         return len(metrics)
-
-    def _publish_to_cloudwatch(self, metrics: list[MetricValue]) -> None:
-        """Publish metrics to CloudWatch.
-
-        Note: Requires boto3 and AWS credentials.
-        """
-        try:
-            import boto3
-
-            client = boto3.client("cloudwatch")
-
-            # Convert to CloudWatch format
-            metric_data = []
-            for m in metrics:
-                metric_data.append(
-                    {
-                        "MetricName": m.name.value,
-                        "Value": m.value,
-                        "Unit": m.unit,
-                        "Timestamp": m.timestamp,
-                        "Dimensions": [
-                            {"Name": k, "Value": v}
-                            for k, v in m.dimensions.items()
-                        ],
-                    }
-                )
-
-            # CloudWatch accepts max 1000 metrics per call
-            for i in range(0, len(metric_data), 1000):
-                batch = metric_data[i : i + 1000]
-                client.put_metric_data(
-                    Namespace=f"Geronimo/{self.project_name}",
-                    MetricData=batch,
-                )
-
-        except ImportError:
-            # boto3 not installed, skip CloudWatch publishing
-            pass
-        except Exception as e:
-            # Log but don't fail on metrics publishing errors
-            import logging
-
-            logging.warning(f"Failed to publish metrics to CloudWatch: {e}")
 
     def _publish_to_local(self, metrics: list[MetricValue]) -> None:
         """Log metrics locally for debugging."""

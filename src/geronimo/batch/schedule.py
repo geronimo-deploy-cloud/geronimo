@@ -92,8 +92,6 @@ class Schedule:
 class TriggerType(str, Enum):
     """Types of event triggers."""
 
-    S3_UPLOAD = "s3_upload"
-    SNS_MESSAGE = "sns_message"
     MANUAL = "manual"
 
 
@@ -103,9 +101,6 @@ class Trigger:
     Example:
         ```python
         from geronimo.batch import Trigger
-
-        # Trigger on S3 upload
-        s3_trigger = Trigger.s3_upload(bucket="data-bucket", prefix="input/")
 
         # Manual trigger only
         manual = Trigger.manual()
@@ -133,37 +128,6 @@ class Trigger:
         """
         self.trigger_type = trigger_type
         self.config = config or {}
-
-    @classmethod
-    def s3_upload(cls, bucket: str, prefix: Optional[str] = None) -> "Trigger":
-        """Trigger on S3 object upload.
-
-        Args:
-            bucket: S3 bucket name.
-            prefix: Optional key prefix filter.
-
-        Returns:
-            Trigger instance.
-        """
-        return cls(
-            trigger_type=TriggerType.S3_UPLOAD,
-            config={"bucket": bucket, "prefix": prefix},
-        )
-
-    @classmethod
-    def sns_message(cls, topic_arn: str) -> "Trigger":
-        """Trigger on SNS message.
-
-        Args:
-            topic_arn: SNS topic ARN.
-
-        Returns:
-            Trigger instance.
-        """
-        return cls(
-            trigger_type=TriggerType.SNS_MESSAGE,
-            config={"topic_arn": topic_arn},
-        )
 
     @classmethod
     def manual(cls) -> "Trigger":

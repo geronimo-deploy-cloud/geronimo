@@ -3,7 +3,6 @@
 This app integrates:
 - SDK endpoint for predictions
 - Monitoring middleware for latency/error tracking
-- Metrics collector for CloudWatch/custom backends
 - MCP server for AI agent integration (at /mcp)
 """
 
@@ -16,11 +15,10 @@ from pydantic import BaseModel
 from typing import Any
 
 from geronimo.config.loader import load_config
+from geronimo.monitoring import MetricsCollector, MonitoringMiddleware
 from geronimo.serving.auth import AuthConfig
 from geronimo.serving.auth.middleware import AuthMiddleware
 from iris_realtime.sdk.endpoint import IrisRealtimeEndpoint
-from iris_realtime.monitoring.middleware import MonitoringMiddleware
-from iris_realtime.monitoring.metrics import MetricsCollector
 
 
 # =============================================================================
@@ -42,9 +40,6 @@ _config = load_config(_config_path) if _config_path.exists() else None
 
 PROJECT_NAME = _config.project.name if _config else "iris-realtime"
 
-# Metrics backend: "cloudwatch", "local", or custom
-METRICS_BACKEND = "local"  # TODO: Change to "cloudwatch" for production
-
 # MCP agent integration - reads from geronimo.yaml model.mcp_enabled
 ENABLE_MCP = _config.model.mcp_enabled if _config else True
 
@@ -61,7 +56,6 @@ AUTH_ENABLED = (
 # =============================================================================
 
 # Initialize metrics collector
-# For CloudWatch: MetricsCollector(project_name=PROJECT_NAME, namespace="MLModels")
 metrics = MetricsCollector(project_name=PROJECT_NAME)
 
 # Lazy-load endpoint

@@ -11,6 +11,7 @@ MODULES = [
     "geronimo.features",
     "geronimo.generators",
     "geronimo.models",
+    "geronimo.monitoring",
     "geronimo.serving",
     "geronimo.validation",
 ]

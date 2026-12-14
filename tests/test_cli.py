@@ -78,7 +78,8 @@ class TestCLIInit:
         assert (sdk_dir / "endpoint.py").exists()
         assert (sdk_dir / "model.py").exists()
         assert (sdk_dir / "features.py").exists()
-        assert (sdk_dir / "monitoring_config.py").exists()
+        assert not (sdk_dir / "monitoring_config.py").exists()
+        assert not (pkg_dir / "monitoring").exists()
         
         # Check app.py wrapper exists
         assert (pkg_dir / "app.py").exists()
@@ -153,7 +154,8 @@ class TestCLIInit:
         assert sdk_dir.exists()
         assert (sdk_dir / "pipeline.py").exists()
         assert (sdk_dir / "model.py").exists()
-        assert (sdk_dir / "monitoring_config.py").exists()
+        assert not (sdk_dir / "monitoring_config.py").exists()
+        assert not (pkg_dir / "monitoring").exists()
         
         # Check flow.py wrapper exists
         assert (pkg_dir / "flow.py").exists()
@@ -162,9 +164,10 @@ class TestCLIInit:
         pipeline_content = (sdk_dir / "pipeline.py").read_text()
         assert "demo_mode" in pipeline_content
         
-        # Check metaflow is in dependencies
+        # Check metaflow is in dependencies and evidently is removed
         pyproject = (project_dir / "pyproject.toml").read_text()
         assert "metaflow" in pyproject
+        assert "evidently" not in pyproject
 
     def test_init_batch_includes_metaflow_dependency(self, temp_dir):
         """Test batch template includes metaflow in dependencies."""

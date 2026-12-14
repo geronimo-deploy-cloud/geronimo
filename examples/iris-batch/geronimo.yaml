@@ -31,7 +31,6 @@ monitoring:
   - error_rate
   - drift_score
   alerts: []
-  dashboard_enabled: true
   drift_detection:
     enabled: false
     storage_bucket: model-monitoring

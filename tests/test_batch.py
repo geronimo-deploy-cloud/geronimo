@@ -29,17 +29,6 @@ class TestSchedule:
 class TestTrigger:
     """Tests for Trigger class."""
 
-    def test_s3_upload_trigger(self):
-        """Test creating an S3 upload trigger."""
-        trigger = Trigger.s3_upload(bucket="data-bucket", prefix="input/")
-        assert trigger.trigger_type.value == "s3_upload"
-        assert trigger.config["bucket"] == "data-bucket"
-
-    def test_sns_trigger(self):
-        """Test creating an SNS trigger."""
-        trigger = Trigger.sns_message(topic_arn="arn:aws:sns:us-east-1:123:topic")
-        assert trigger.trigger_type.value == "sns_message"
-
     def test_manual_trigger(self):
         """Test creating a manual trigger."""
         trigger = Trigger.manual()

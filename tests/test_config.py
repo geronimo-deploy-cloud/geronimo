@@ -7,11 +7,14 @@ from pydantic import ValidationError
 
 from geronimo.config.loader import load_config, save_config
 from geronimo.config.schema import (
+    AlertConfig,
+    AlertType,
     GeronimoConfig,
     ProjectConfig,
     ModelConfig,
     ModelType,
     MLFramework,
+    MonitoringConfig,
 )
 from geronimo.validation.engine import ValidationEngine
 
@@ -178,6 +181,21 @@ class TestRemovedFields:
                     "container_registry": "123.dkr.ecr.us-east-1.amazonaws.com/x",
                 },
             )
+
+    def test_rejects_monitoring_dashboard_enabled(self):
+        with pytest.raises(ValidationError):
+            MonitoringConfig(dashboard_enabled=True)
+        with pytest.raises(ValidationError):
+            GeronimoConfig(
+                **self._base_kwargs(),
+                monitoring={"dashboard_enabled": True},
+            )
+
+    def test_rejects_alert_type_ado_workitem(self):
+        with pytest.raises(ValueError):
+            AlertType("ado_workitem")
+        with pytest.raises(ValidationError):
+            AlertConfig(type="ado_workitem")
 
 
 class TestExampleConfigs:

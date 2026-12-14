@@ -31,7 +31,6 @@ class AlertType(str, Enum):
 
     SLACK = "slack"
     EMAIL = "email"
-    ADO_WORKITEM = "ado_workitem"
 
 
 # ============================================================================
@@ -191,6 +190,8 @@ class DriftDetectionConfig(BaseModel):
 class MonitoringConfig(BaseModel):
     """Monitoring and observability configuration."""
 
+    model_config = ConfigDict(extra="forbid")
+
     metrics: list[str] = Field(
         default_factory=lambda: [
             "latency_p50",
@@ -203,9 +204,6 @@ class MonitoringConfig(BaseModel):
     )
     alerts: list[AlertConfig] = Field(
         default_factory=list, description="Alert configurations"
-    )
-    dashboard_enabled: bool = Field(
-        default=True, description="Generate CloudWatch dashboard"
     )
     drift_detection: DriftDetectionConfig = Field(
         default_factory=DriftDetectionConfig, description="Drift detection settings"

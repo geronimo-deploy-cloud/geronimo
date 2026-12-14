@@ -43,8 +43,7 @@ def config_init():
     # Backend selection
     console.print("[bold]Artifact Storage Backend[/bold]")
     console.print("  [dim]local[/dim]  - Store artifacts in ~/.geronimo/artifacts")
-    console.print("  [dim]s3[/dim]     - Store artifacts in your S3 bucket")
-    console.print("  [dim]gdc[/dim]  - Store artifacts in Geronimo Deploy Cloud (requires auth)\n")
+    console.print("  [dim]gdc[/dim]    - Store artifacts in Geronimo Deploy Cloud (requires auth)\n")
     
     backend = typer.prompt(
         "Select backend",
@@ -52,17 +51,11 @@ def config_init():
         type=str,
     )
     
-    if backend not in ("local", "s3", "gdc"):
+    if backend not in ("local", "gdc"):
         console.print(f"[red]Invalid backend: {backend}. Using 'local'.[/red]")
         backend = "local"
     
-    s3_bucket = None
-    if backend == "s3":
-        s3_bucket = typer.prompt(
-            "S3 bucket name",
-            default="ml-artifacts",
-        )
-    elif backend == "gdc":
+    if backend == "gdc":
         console.print("\n[yellow]Note:[/yellow] Deploy Cloud backend requires authentication.")
         console.print("Run [bold]geronimo auth login[/bold] to authenticate.\n")
     
@@ -70,7 +63,6 @@ def config_init():
     config = UserConfig(
         artifacts=ArtifactConfig(
             backend=backend,
-            s3_bucket=s3_bucket,
         ),
         defaults=DefaultsConfig(),
     )
@@ -79,8 +71,7 @@ def config_init():
     
     console.print(Panel(
         f"Configuration saved to [cyan]{USER_CONFIG_FILE}[/cyan]\n\n"
-        f"  Backend: [green]{backend}[/green]"
-        + (f"\n  S3 Bucket: [green]{s3_bucket}[/green]" if s3_bucket else ""),
+        f"  Backend: [green]{backend}[/green]",
         title="✓ Setup Complete",
         border_style="green",
     ))
@@ -101,7 +92,6 @@ def config_show():
     
     # Artifacts section
     table.add_row("artifacts.backend", config.artifacts.backend)
-    table.add_row("artifacts.s3_bucket", config.artifacts.s3_bucket or "[dim]not set[/dim]")
     table.add_row("artifacts.base_path", config.artifacts.base_path)
     
     # Defaults section
@@ -134,8 +124,8 @@ def config_set(
     """Set a configuration value.
     
     Examples:
-        geronimo config set artifacts.backend s3
-        geronimo config set artifacts.s3_bucket my-ml-bucket
+        geronimo config set artifacts.backend gdc
+        geronimo config set artifacts.base_path ~/ml-artifacts
     """
     result = set_config_value(key, value)
     
@@ -144,8 +134,7 @@ def config_set(
     else:
         console.print(f"[red]✗[/red] Invalid key or value: {key}={value}")
         console.print("\nValid keys:")
-        console.print("  artifacts.backend   - local, s3, or gdc")
-        console.print("  artifacts.s3_bucket - S3 bucket name")
+        console.print("  artifacts.backend   - local or gdc")
         console.print("  artifacts.base_path - Local storage path")
         console.print("  defaults.framework  - ML framework (sklearn, pytorch, etc.)")
         console.print("  defaults.template   - Project template (realtime, batch, both)")

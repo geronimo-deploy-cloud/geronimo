@@ -106,3 +106,39 @@ class TestArtifactStore:
         
         with pytest.raises(KeyError):
             store.get("nonexistent")
+
+    def test_s3_backend_rejected(self, tmp_path: Path, monkeypatch):
+        """Test that 's3' backend is no longer supported."""
+        import geronimo.artifacts as artifacts_mod
+        from geronimo.config import user_config
+
+        monkeypatch.setattr(user_config, "USER_CONFIG_DIR", tmp_path)
+        monkeypatch.setattr(user_config, "USER_CONFIG_FILE", tmp_path / "config.yaml")
+
+        assert "S3ArtifactBackend" not in artifacts_mod.__all__
+
+        with pytest.raises(ValueError, match="Unknown backend type: s3"):
+            ArtifactStore(project="p", version="1.0.0", backend="s3")
+
+    def test_s3_bucket_param_removed(self, temp_dir: Path, monkeypatch):
+        """Test that ArtifactStore no longer accepts or stores s3_bucket."""
+        from geronimo.config import user_config
+
+        monkeypatch.setattr(user_config, "USER_CONFIG_DIR", temp_dir)
+        monkeypatch.setattr(user_config, "USER_CONFIG_FILE", temp_dir / "config.yaml")
+
+        store = ArtifactStore(
+            project="p",
+            version="1.0.0",
+            backend="local",
+            base_path=str(temp_dir),
+        )
+        assert not hasattr(store, "s3_bucket")
+
+        with pytest.raises(TypeError):
+            ArtifactStore(
+                project="p",
+                version="1.0.0",
+                backend="local",
+                s3_bucket="my-bucket",
+            )

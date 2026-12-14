@@ -24,7 +24,7 @@ class ArtifactMetadata(BaseModel):
 class ArtifactStore:
     """Versioned storage for ML artifacts.
 
-    Supports local filesystem, S3, and Geronimo Cloud backends.
+    Supports local filesystem, MLflow, and Geronimo Deploy Cloud backends.
     Reads defaults from ~/.geronimo/config.yaml (run `geronimo config show`).
 
     Example:
@@ -54,33 +54,27 @@ class ArtifactStore:
     """The version string (e.g., "1.2.0")."""
 
     backend: str
-    """The active storage backend ("local", "s3", "gdc", "mlflow", or "custom")."""
+    """The active storage backend ("local", "gdc", "mlflow", or "custom")."""
 
     base_path: Optional[str]
     """Base path for local storage (if using local backend)."""
-
-    s3_bucket: Optional[str]
-    """S3 bucket name (if using s3 backend)."""
 
     def __init__(
         self,
         project: str,
         version: str,
-        backend: Optional[Union[Literal["local", "s3", "gdc", "mlflow"], ArtifactBackend]] = None,
+        backend: Optional[Union[Literal["local", "gdc", "mlflow"], ArtifactBackend]] = None,
         base_path: Optional[str] = None,
-        s3_bucket: Optional[str] = None,
     ):
         """Initialize artifact store.
 
         Args:
             project: Project name.
             version: Version string (e.g., "1.2.0").
-            backend: Storage backend ("local", "s3", "mlflow", "gdc") or custom ArtifactBackend instance.
+            backend: Storage backend ("local", "mlflow", "gdc") or custom ArtifactBackend instance.
                      Defaults to value from ~/.geronimo/config.yaml.
             base_path: Base path for local storage.
                        Defaults to ~/.geronimo/artifacts.
-            s3_bucket: S3 bucket for s3 backend.
-                       Defaults to value from config or GERONIMO_ARTIFACT_BUCKET env var.
         """
         # Load user config for defaults
         from geronimo.config.user_config import load_user_config
@@ -95,13 +89,6 @@ class ArtifactStore:
             self._backend_impl = backend
         else:
             self.backend = backend or user_config.artifacts.backend
-            
-            # Resolve s3_bucket with fallback chain: param -> config -> env -> default
-            self.s3_bucket = (
-                s3_bucket 
-                or user_config.artifacts.s3_bucket 
-                or os.getenv("GERONIMO_ARTIFACT_BUCKET", "ml-artifacts")
-            )
             
             # Resolve base_path
             self.base_path = base_path or os.path.expanduser(user_config.artifacts.base_path)
@@ -124,13 +111,6 @@ class ArtifactStore:
                 version=self.version,
                 base_path=self.base_path,
             )
-        elif self.backend == "s3":
-            from geronimo.artifacts.s3_backend import S3ArtifactBackend
-            return S3ArtifactBackend(
-                project=self.project,
-                version=self.version,
-                bucket=self.s3_bucket,
-            )
         elif self.backend == "gdc":
             from geronimo.artifacts.gdc_backend import GeronimoDeployCloudArtifactBackend
             return GeronimoDeployCloudArtifactBackend(
@@ -151,7 +131,7 @@ class ArtifactStore:
         cls,
         project: str,
         version: str,
-        backend: Optional[Literal["local", "s3", "gdc", "mlflow"]] = None,
+        backend: Optional[Literal["local", "gdc", "mlflow"]] = None,
         **kwargs,
     ) -> "ArtifactStore":
         """Load existing artifact store.

@@ -5,7 +5,6 @@ Generates complete FastAPI ML project structure with model serving scaffolding.
 
 from pathlib import Path
 
-import geronimo
 from geronimo.config.loader import save_config
 from geronimo.config.schema import (
     DeploymentConfig,
@@ -39,7 +38,6 @@ REALTIME_DEPS = [
 
 BATCH_DEPS = [
     "metaflow>=2.10.0",
-    "evidently>=0.7.20",
 ]
 
 class ProjectGenerator(BaseGenerator):
@@ -250,11 +248,6 @@ class ProjectGenerator(BaseGenerator):
         # Generate source code
         self._generate_source_code()
 
-        # Generate monitoring code
-        # Monitoring is needed for both realtime (metrics) and batch (drift detection)
-        if self.template in ("realtime", "batch", "both"):
-            self._generate_monitoring()
-
         # Generate project files
         self._generate_project_files()
 
@@ -322,14 +315,12 @@ class ProjectGenerator(BaseGenerator):
         # ==============================
         if self.template in ("realtime", "both"):
             self.engine.render_to_file("sdk/endpoint.py.jinja2", context, sdk_dir / "endpoint.py")
-            self.engine.render_to_file("sdk/monitoring_config.py.jinja2", context, sdk_dir / "monitoring_config.py")
             self.engine.render_to_file("project/app.py.jinja2", context, pkg_dir / "app.py")
             # Generate MCP agent package for AI integration
             self._generate_agent_package(context)
         
         if self.template in ("batch", "both"):
             self.engine.render_to_file("sdk/pipeline.py.jinja2", context, sdk_dir / "pipeline.py")
-            self.engine.render_to_file("sdk/batch_monitoring_config.py.jinja2", context, sdk_dir / "monitoring_config.py")
             self.engine.render_to_file("project/flow.py.jinja2", context, pkg_dir / "flow.py")
 
         # ==============================
@@ -340,83 +331,6 @@ class ProjectGenerator(BaseGenerator):
         self.write_file(tests_dir / "__init__.py", '"""Tests package."""\n')
         
         self.engine.render_to_file("project/test_sdk.py.jinja2", context, tests_dir / "test_sdk.py")
-
-    def _generate_monitoring(self) -> None:
-        """Generate monitoring package."""
-        src = self.project_dir / "src"
-        pkg_dir = src / self.project_name.replace("-", "_")
-        monitor_dir = pkg_dir / "monitoring"
-        monitor_dir.mkdir(exist_ok=True)
-        
-        # Template-specific __init__.py — batch projects skip FastAPI middleware
-        if self.template == "batch":
-            self.write_file(
-                monitor_dir / "__init__.py", 
-                '"""Monitoring package."""\n\n'
-                'from .metrics import MetricsCollector, MetricType\n'
-                'from .alerts import AlertManager, SlackAlert\n'
-                'from .drift import DriftDetector\n'
-                '\n'
-                '__all__ = [\n'
-                '    "MetricsCollector",\n'
-                '    "MetricType",\n'
-                '    "AlertManager",\n'
-                '    "SlackAlert",\n'
-                '    "DriftDetector",\n'
-                ']\n'
-            )
-        else:
-            self.write_file(
-                monitor_dir / "__init__.py", 
-                '"""Monitoring package."""\n\n'
-                'from .metrics import MetricsCollector, MetricType\n'
-                'from .alerts import AlertManager, SlackAlert\n'
-                'from .middleware import MonitoringMiddleware\n'
-                'from .drift import DriftDetector\n'
-                '\n'
-                '__all__ = [\n'
-                '    "MetricsCollector",\n'
-                '    "MetricType",\n'
-                '    "AlertManager",\n'
-                '    "SlackAlert",\n'
-                '    "MonitoringMiddleware",\n'
-                '    "DriftDetector",\n'
-                ']\n'
-            )
-
-        # Read templates from installed package
-        package_root = Path(geronimo.__file__).parent
-        template_dir = package_root / "generators" / "templates" / "monitoring"
-        
-        # Batch projects don't need the FastAPI middleware
-        if self.template == "batch":
-            files = {
-                "metrics.py": "metrics.py",
-                "alerts.py": "alerts.py",
-                "drift.py": "drift.py",
-            }
-        else:
-            files = {
-                "metrics.py": "metrics.py",
-                "alerts.py": "alerts.py",
-                "middleware.py": "middleware.py",
-                "drift.py": "drift.py",
-            }
-
-        for dest_name, src_name in files.items():
-            template_path = template_dir / src_name
-            if not template_path.exists():
-                continue
-                
-            source = template_path.read_text()
-            
-            # Replace absolute imports with relative imports
-            source = source.replace("from geronimo.monitoring.metrics", "from .metrics")
-            source = source.replace("from geronimo.monitoring.alerts", "from .alerts")
-            source = source.replace("from geronimo.monitoring.middleware", "from .middleware")
-            source = source.replace("from geronimo.monitoring.drift", "from .drift")
-            
-            self.write_file(monitor_dir / dest_name, source)
 
     def _generate_agent_package(self, context: dict) -> None:
         """Generate MCP agent file for AI agent integration.

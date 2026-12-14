@@ -79,7 +79,7 @@ def init(
         "realtime",
         "--template",
         "-t",
-        help="Project type: 'realtime' (API endpoints), 'batch' (pipelines), or 'both'.",
+        help="Project type: 'realtime' (API endpoints) or 'batch' (pipelines).",
     ),
     output_dir: str = typer.Option(
         ".",
@@ -95,12 +95,11 @@ def init(
     Templates:
     - realtime: FastAPI endpoints with Endpoint class
     - batch: Metaflow pipelines with BatchPipeline class
-    - both: Combined real-time and batch support
     """
     from geronimo.generators.project import ProjectGenerator
 
     # Validate template
-    valid_templates = {"realtime", "batch", "both"}
+    valid_templates = {"realtime", "batch"}
     if template not in valid_templates:
         console.print(f"[bold red]Error:[/bold red] Invalid template '{template}'. Choose from: {valid_templates}")
         raise typer.Exit(code=1)
@@ -125,9 +124,9 @@ def init(
             f"cd {name}",
             "uv sync",
         ]
-        if template in ("realtime", "both"):
+        if template == "realtime":
             next_steps.append(f"uvicorn {name.replace('-', '_')}.app:app --reload  # Run API server")
-        if template in ("batch", "both"):
+        if template == "batch":
             next_steps.append(f"python -m {name.replace('-', '_')}.flow run  # Run batch pipeline")
 
         console.print(

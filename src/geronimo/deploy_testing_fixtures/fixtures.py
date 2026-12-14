@@ -24,7 +24,7 @@ def create_test_project(
     Args:
         name: Project name (default: "test-project")
         temp_dir: Directory to create project in. If None, creates temp directory.
-        template: Project template - "realtime", "batch", or "both"
+        template: Project template - "realtime" or "batch"
         framework: ML framework - "sklearn", "pytorch", "tensorflow"
         
     Returns:

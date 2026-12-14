@@ -58,7 +58,7 @@ class ProjectGenerator(BaseGenerator):
     """The full path to the project directory."""
 
     template: str
-    """The selected project template (realtime/batch/both)."""
+    """The selected project template (realtime/batch)."""
 
     engine: TemplateEngine
     """The template rendering engine."""
@@ -76,8 +76,12 @@ class ProjectGenerator(BaseGenerator):
             project_name: Name of the project.
             framework: ML framework to use.
             output_dir: Directory to create the project in.
-            template: Project template (realtime, batch, or both).
+            template: Project template (realtime or batch).
         """
+        if template not in ("realtime", "batch"):
+            raise ValueError(
+                f"Invalid template '{template}'. Choose from: 'realtime', 'batch'."
+            )
         super().__init__()
         self.project_name = project_name.lower().replace(" ", "-")
         self.framework = MLFramework(framework.lower())
@@ -105,10 +109,8 @@ class ProjectGenerator(BaseGenerator):
         # Template-specific deps
         if self.template == "realtime":
             template_deps = REALTIME_DEPS
-        elif self.template == "batch":
+        else:
             template_deps = BATCH_DEPS
-        else:  # both
-            template_deps = REALTIME_DEPS + BATCH_DEPS
 
         # Framework-specific deps
         framework_deps = self._get_framework_dependencies()
@@ -313,13 +315,12 @@ class ProjectGenerator(BaseGenerator):
         # ==============================
         # Template-specific SDK files
         # ==============================
-        if self.template in ("realtime", "both"):
+        if self.template == "realtime":
             self.engine.render_to_file("sdk/endpoint.py.jinja2", context, sdk_dir / "endpoint.py")
             self.engine.render_to_file("project/app.py.jinja2", context, pkg_dir / "app.py")
             # Generate MCP agent package for AI integration
             self._generate_agent_package(context)
-        
-        if self.template in ("batch", "both"):
+        elif self.template == "batch":
             self.engine.render_to_file("sdk/pipeline.py.jinja2", context, sdk_dir / "pipeline.py")
             self.engine.render_to_file("project/flow.py.jinja2", context, pkg_dir / "flow.py")
 

@@ -300,13 +300,31 @@ class TestCLIInit:
         pulumi_dep_pattern = re.compile(r'"pulumi[-\w]*[><=!]', re.IGNORECASE)
         assert not pulumi_dep_pattern.search(pyproject), "init should not include pulumi dependencies"
 
-    def test_init_excludes_pulumi_deps_both(self, temp_dir):
-        """Both-template init does NOT include pulumi dependencies."""
-        result = self._run_init(temp_dir, "no-pulumi-both", "both")
+    def test_init_rejects_both_template(self, temp_dir):
+        """Test init rejects the removed 'both' template."""
+        result = self._run_init(temp_dir, "demo", "both")
+        assert result.exit_code != 0
+        assert "invalid template" in _strip_ansi(result.output).lower()
+
+    def test_init_help_documents_only_realtime_and_batch(self):
+        """Test init --help documents only realtime and batch templates."""
+        result = runner.invoke(app, ["init", "--help"])
         assert result.exit_code == 0
-        pyproject = (temp_dir / "no-pulumi-both" / "pyproject.toml").read_text()
-        pulumi_dep_pattern = re.compile(r'"pulumi[-\w]*[><=!]', re.IGNORECASE)
-        assert not pulumi_dep_pattern.search(pyproject), "init should not include pulumi dependencies"
+        output = _strip_ansi(result.output).lower()
+        assert "realtime" in output
+        assert "batch" in output
+        assert "both" not in output
+
+    def test_project_generator_rejects_both_template(self, temp_dir):
+        """Test ProjectGenerator rejects template='both' with ValueError."""
+        from geronimo.generators.project import ProjectGenerator
+
+        with pytest.raises(ValueError, match="Invalid template"):
+            ProjectGenerator(
+                project_name="demo",
+                output_dir=str(temp_dir),
+                template="both",
+            )
 
 
 

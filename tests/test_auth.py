@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from geronimo.serving.auth.keys import APIKey, APIKeyManager
 from geronimo.serving.auth.config import AuthConfig
@@ -286,12 +287,7 @@ class TestAuthConfig:
         assert config.enabled is True
         assert config.method == "api_key"
 
-    def test_jwt_config(self):
-        """Test JWT configuration."""
-        config = AuthConfig(
-            enabled=True,
-            method="jwt",
-            jwt_secret="secret123",
-        )
-        assert config.method == "jwt"
-        assert config.jwt_secret == "secret123"
+    def test_jwt_method_rejected(self):
+        """Test that removed jwt method raises ValidationError."""
+        with pytest.raises(ValidationError):
+            AuthConfig(method="jwt")

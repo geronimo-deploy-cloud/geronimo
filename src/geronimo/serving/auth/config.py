@@ -22,7 +22,7 @@ class AuthConfig(BaseModel):
         default=False,
         description="Enable authentication for endpoints",
     )
-    method: Literal["api_key", "jwt", "none"] = Field(
+    method: Literal["api_key", "none"] = Field(
         default="api_key",
         description="Authentication method",
     )
@@ -33,13 +33,5 @@ class AuthConfig(BaseModel):
     keys_file: Optional[str] = Field(
         default=".geronimo/keys.json",
         description="Path to API keys file (for api_key method)",
-    )
-    jwt_secret: Optional[str] = Field(
-        default=None,
-        description="JWT secret for jwt method (use env var in production)",
-    )
-    jwt_algorithm: str = Field(
-        default="HS256",
-        description="JWT signing algorithm",
     )
 

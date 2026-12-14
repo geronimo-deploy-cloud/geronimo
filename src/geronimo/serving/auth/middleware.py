@@ -173,8 +173,6 @@ class AuthMiddleware(BaseHTTPMiddleware):
         try:
             if self.config.method == "api_key":
                 api_key = await self._validate_api_key(request)
-            elif self.config.method == "jwt":
-                api_key = await self._validate_jwt(request)
             else:
                 api_key = None
             
@@ -233,50 +231,6 @@ class AuthMiddleware(BaseHTTPMiddleware):
             )
 
         return api_key
-
-    async def _validate_jwt(self, request: Request) -> Optional[APIKey]:
-        """Validate JWT token from Authorization header."""
-        auth_header = request.headers.get("Authorization")
-        if not auth_header or not auth_header.startswith("Bearer "):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Missing or invalid Authorization header",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        token = auth_header.split(" ", 1)[1]
-
-        try:
-            import jwt
-        except ImportError:
-            raise ImportError(
-                "PyJWT is required for JWT authentication. "
-                "Install with: pip install geronimo[jwt]"
-            )
-
-            payload = jwt.decode(
-                token,
-                self.config.jwt_secret,
-                algorithms=[self.config.jwt_algorithm],
-            )
-            # Create APIKey-like object from JWT claims
-            return APIKey(
-                key_id=payload.get("sub", "jwt"),
-                name=payload.get("name", "JWT User"),
-                key_hash="",  # Not applicable for JWT
-                scopes=payload.get("scopes", ["predict"]),
-            )
-        except jwt.ExpiredSignatureError:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Token expired",
-            )
-        except jwt.InvalidTokenError as e:
-            logger.warning(f"Invalid JWT: {e}")
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid token",
-            )
 
 
 def require_auth(scope: str = "predict") -> Callable:

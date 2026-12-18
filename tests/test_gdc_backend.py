@@ -286,6 +286,57 @@ class TestGeronimoCloudClient:
         mock_http.get.return_value.json.return_value = {}
         assert client.get_logs("dep-123") == ""
 
+    @patch("geronimo.gdc.client.api_client")
+    def test_list_artifacts_queries_project_and_version(self, mock_api_client, client):
+        mock_http = mock_api_client.return_value.__enter__.return_value
+        mock_http.get.return_value.json.return_value = [
+            {"name": "estimator", "storage_uri": "gs://b/u/p/1.2.0/estimator"},
+        ]
+
+        result = client.list_artifacts("my-proj", version="1.2.0")
+
+        assert len(result) == 1
+        mock_http.get.assert_called_once_with(
+            "/artifacts",
+            params={"project_name": "my-proj", "version": "1.2.0"},
+        )
+
+    @patch("geronimo.gdc.client.transfer_client")
+    @patch("geronimo.gdc.client.api_client")
+    def test_deploy_project_includes_version_and_artifact_uris(
+        self, mock_api_client, mock_transfer_client, client, tmp_path
+    ):
+        mock_http = mock_api_client.return_value.__enter__.return_value
+        mock_http.post.side_effect = [
+            MagicMock(
+                json=MagicMock(
+                    return_value={"id": "dep-1", "upload_url": "https://upload.test/1"}
+                )
+            ),
+            MagicMock(json=MagicMock(return_value={"id": "dep-1", "status": "building"})),
+        ]
+        zip_file = tmp_path / "project.zip"
+        zip_file.write_bytes(b"zip")
+
+        uris = {"estimator": "gs://b/u/p/1.2.0/estimator"}
+        res = client.deploy_project(
+            project_name="my-proj",
+            config={"project": "my-proj"},
+            zip_path=zip_file,
+            version="1.2.0",
+            artifact_uris=uris,
+        )
+
+        assert res["id"] == "dep-1"
+        first_call = mock_http.post.call_args_list[0]
+        assert first_call[0][0] == "/deployments"
+        assert first_call[1]["json"] == {
+            "project": "my-proj",
+            "config": {"project": "my-proj"},
+            "version": "1.2.0",
+            "artifact_uris": uris,
+        }
+
 
 class TestGeronimoCloudTarget:
     """Tests for GeronimoCloudTarget contract alignment."""
@@ -366,3 +417,87 @@ class TestGeronimoCloudTarget:
         assert result == {}
         target.client.get_active_deployment.assert_called_once_with("my-proj")
         target.client.teardown.assert_called_once_with("dep-123")
+
+    def test_deploy_passes_deduplicated_artifact_uris_and_yaml_version(
+        self, target, tmp_path, monkeypatch
+    ):
+        from geronimo.config.schema import GeronimoConfig
+
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "geronimo.yaml").write_text("project:\n  name: my-proj\n  version: 2.1.0\n")
+        (tmp_path / "app.py").write_text("print('hi')\n")
+
+        fake_cfg = GeronimoConfig(project={"name": "my-proj", "version": "2.1.0"})
+        target.client.list_artifacts.return_value = [
+            {"name": "estimator", "storage_uri": "gs://b/u/my-proj/2.1.0/estimator-new"},
+            {"name": "estimator", "storage_uri": "gs://b/u/my-proj/2.1.0/estimator-old"},
+            {"name": "features", "storage_uri": "gs://b/u/my-proj/2.1.0/features"},
+        ]
+        target.client.deploy_project.return_value = {"id": "dep-1"}
+
+        with patch("geronimo.gdc.target.load_config", return_value=fake_cfg):
+            result = target.deploy(wait=False)
+
+        assert result == {"id": "dep-1"}
+        target.client.list_artifacts.assert_called_once_with(
+            project_name="my-proj", version="2.1.0"
+        )
+        kwargs = target.client.deploy_project.call_args.kwargs
+        assert kwargs["version"] == "2.1.0"
+        assert kwargs["config"]["version"] == "2.1.0"
+        assert kwargs["artifact_uris"] == {
+            "estimator": "gs://b/u/my-proj/2.1.0/estimator-new",
+            "features": "gs://b/u/my-proj/2.1.0/features",
+        }
+
+    def test_deploy_continues_when_no_artifacts_or_non_auth_error(
+        self, target, tmp_path, monkeypatch
+    ):
+        import httpx
+
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "app.py").write_text("print('hi')\n")
+
+        target.client.list_artifacts.return_value = []
+        target.client.deploy_project.return_value = {"id": "dep-1"}
+        target.deploy(wait=False)
+        assert target.client.deploy_project.call_args.kwargs["artifact_uris"] is None
+
+        resp = httpx.Response(503, request=httpx.Request("GET", "https://api.test/artifacts"))
+        target.client.list_artifacts.side_effect = httpx.HTTPStatusError(
+            "Service Unavailable", request=resp.request, response=resp
+        )
+        target.deploy(wait=False)
+        assert target.client.deploy_project.call_args.kwargs["artifact_uris"] is None
+
+    def test_deploy_propagates_auth_error_on_list_artifacts(
+        self, target, tmp_path, monkeypatch
+    ):
+        import httpx
+
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "app.py").write_text("print('hi')\n")
+
+        resp = httpx.Response(401, request=httpx.Request("GET", "https://api.test/artifacts"))
+        target.client.list_artifacts.side_effect = httpx.HTTPStatusError(
+            "Unauthorized", request=resp.request, response=resp
+        )
+
+        with pytest.raises(RuntimeError, match="Cloud deployment failed"):
+            target.deploy(wait=False)
+        target.client.deploy_project.assert_not_called()
+
+    def test_deploy_does_not_swallow_unauthenticated_runtime_error(
+        self, target, tmp_path, monkeypatch, caplog
+    ):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "app.py").write_text("print('hi')\n")
+
+        target.client.list_artifacts.side_effect = RuntimeError(
+            "Not authenticated. Run 'geronimo auth login' first."
+        )
+
+        with pytest.raises(RuntimeError, match="Not authenticated"):
+            target.deploy(wait=False)
+        target.client.deploy_project.assert_not_called()
+        assert "continuing without artifact_uris" not in caplog.text

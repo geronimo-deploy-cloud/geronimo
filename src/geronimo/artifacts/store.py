@@ -72,9 +72,9 @@ class ArtifactStore:
             project: Project name.
             version: Version string (e.g., "1.2.0").
             backend: Storage backend ("local", "mlflow", "gdc") or custom ArtifactBackend instance.
-                     Defaults to value from ~/.geronimo/config.yaml.
+                     Precedence: explicit arg > ARTIFACT_BACKEND env var > ~/.geronimo/config.yaml.
             base_path: Base path for local storage.
-                       Defaults to ~/.geronimo/artifacts.
+                       Precedence: explicit arg > GERONIMO_ARTIFACT_DIR env var > ~/.geronimo/config.yaml (default ~/.geronimo/artifacts).
         """
         # Load user config for defaults
         from geronimo.config.user_config import load_user_config
@@ -88,10 +88,19 @@ class ArtifactStore:
             self.backend = "custom"
             self._backend_impl = backend
         else:
-            self.backend = backend or user_config.artifacts.backend
+            self.backend = (
+                backend
+                or os.getenv("ARTIFACT_BACKEND")
+                or user_config.artifacts.backend
+            )
             
-            # Resolve base_path
-            self.base_path = base_path or os.path.expanduser(user_config.artifacts.base_path)
+            # Resolve base_path (explicit arg > GERONIMO_ARTIFACT_DIR > user config)
+            resolved_base_path = (
+                base_path
+                or os.getenv("GERONIMO_ARTIFACT_DIR")
+                or user_config.artifacts.base_path
+            )
+            self.base_path = os.path.expanduser(resolved_base_path)
             
             # Create backend instance using factory
             self._backend_impl = self._create_backend()

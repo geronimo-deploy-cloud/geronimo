@@ -46,13 +46,17 @@ class LocalArtifactBackend(ArtifactBackend):
             project: Project name.
             version: Version string.
             base_path: Base directory for artifacts. 
-                       Defaults to ~/.geronimo/artifacts.
+                       Defaults to GERONIMO_ARTIFACT_DIR or ~/.geronimo/artifacts.
         """
         self.project = project
         self.version = version
-        self.base_path = Path(base_path or os.path.expanduser("~/.geronimo/artifacts"))
+        resolved_base_path = (
+            base_path
+            or os.getenv("GERONIMO_ARTIFACT_DIR")
+            or "~/.geronimo/artifacts"
+        )
+        self.base_path = Path(os.path.expanduser(resolved_base_path))
         self.artifact_path = self.base_path / project / version
-        self.artifact_path.mkdir(parents=True, exist_ok=True)
         self._metadata_file = self.artifact_path / "metadata.json"
     
     def save(self, name: str, artifact: Any, metadata: dict) -> tuple[str, int]:
@@ -66,6 +70,7 @@ class LocalArtifactBackend(ArtifactBackend):
         Returns:
             Tuple of (Path to saved artifact file, file size in bytes).
         """
+        self.artifact_path.mkdir(parents=True, exist_ok=True)
         artifact_file = self.artifact_path / f"{name}.pkl"
         
         with open(artifact_file, "wb") as f:
@@ -92,19 +97,49 @@ class LocalArtifactBackend(ArtifactBackend):
         Raises:
             KeyError: If artifact not found.
         """
-        # If path, use directly; otherwise treat as name
-        if os.path.isabs(uri) or os.path.exists(uri):
+        # If path, use directly; otherwise check versioned then flat layouts.
+        # .json/.joblib are included as fallbacks because GDC's deployer writes
+        # "features" -> features.json and "model" -> model.joblib even when
+        # GDCArtifactBackend uploaded pickle bytes.
+        if os.path.isabs(uri) or os.path.isfile(uri):
             artifact_file = Path(uri)
         else:
-            artifact_file = self.artifact_path / f"{uri}.pkl"
+            candidates = [
+                self.artifact_path / f"{uri}.pkl",
+                self.artifact_path / uri,
+                self.base_path / f"{uri}.pkl",
+                self.base_path / uri,
+                self.base_path / f"{uri}.json",
+                self.base_path / f"{uri}.joblib",
+            ]
+            artifact_file = next(
+                (path for path in candidates if path.is_file()),
+                candidates[0],
+            )
         
-        if not artifact_file.exists():
+        if not artifact_file.is_file():
             raise KeyError(f"Artifact not found: {uri}")
         
         logger.debug(f"Loading artifact from {artifact_file}")
-        
+        return self._deserialize(artifact_file)
+
+    @staticmethod
+    def _deserialize(artifact_file: Path) -> Any:
+        """Deserialize an artifact file, handling GDC pickled files and real JSON/joblib."""
+        if artifact_file.suffix == ".joblib":
+            try:
+                import joblib
+                return joblib.load(artifact_file)
+            except ImportError:
+                pass
+
         with open(artifact_file, "rb") as f:
-            return pickle.load(f)
+            try:
+                return pickle.load(f)
+            except pickle.UnpicklingError:
+                if artifact_file.suffix == ".json":
+                    return json.loads(artifact_file.read_text())
+                raise
     
     def list(self, prefix: Optional[str] = None) -> list[str]:
         """List artifacts in the store.
@@ -115,11 +150,16 @@ class LocalArtifactBackend(ArtifactBackend):
         Returns:
             List of artifact file paths.
         """
+        search_dir = self.artifact_path if self.artifact_path.is_dir() else self.base_path
+        if not search_dir.is_dir():
+            return []
+
         paths = []
-        for pkl_file in self.artifact_path.glob("*.pkl"):
-            name = pkl_file.stem
-            if prefix is None or name.startswith(prefix):
-                paths.append(str(pkl_file))
+        for entry in search_dir.iterdir():
+            if not entry.is_file() or entry.name == "metadata.json":
+                continue
+            if prefix is None or entry.stem.startswith(prefix) or entry.name.startswith(prefix):
+                paths.append(str(entry))
         return paths
     
     def delete(self, uri: str) -> None:

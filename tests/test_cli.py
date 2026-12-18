@@ -260,7 +260,7 @@ class TestCLIInit:
         """Test init rejects the removed --target flag."""
         result = self._run_init(temp_dir, "demo", "realtime", ["--target", "aws"])
         assert result.exit_code != 0
-        assert "--target" in result.output
+        assert "--target" in _strip_ansi(result.output)
 
     def test_init_realtime_readme_gdc_deploy(self, temp_dir):
         """Realtime README lists GDC deploy commands and no legacy infrastructure."""

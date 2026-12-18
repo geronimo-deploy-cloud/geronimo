@@ -11,7 +11,7 @@ Key components:
 Supported backends:
 - LocalArtifactBackend: Stores artifacts on the local filesystem.
 - GeronimoDeployCloudArtifactBackend: Managed artifact storage via Geronimo Deploy Cloud.
-- MLflowArtifactStore: Optional integration for tracking artifacts with MLflow.
+- MLFlowArtifactBackend: Optional integration for tracking artifacts with MLflow.
 """
 
 from geronimo.artifacts.store import ArtifactStore
@@ -21,16 +21,16 @@ from geronimo.artifacts.gdc_backend import GeronimoDeployCloudArtifactBackend
 
 # Optional MLflow backend
 try:
-    from geronimo.artifacts.mlflow_backend import MLflowArtifactStore
+    from geronimo.artifacts.mlflow_backend import MLFlowArtifactBackend
 except ImportError:
-    MLflowArtifactStore = None
+    MLFlowArtifactBackend = None  # type: ignore[assignment,misc]
 
 __all__ = [
     "ArtifactStore",
     "ArtifactBackend",
     "LocalArtifactBackend",
     "GeronimoDeployCloudArtifactBackend",
-    "MLflowArtifactStore",
+    "MLFlowArtifactBackend",
 ]
 
 

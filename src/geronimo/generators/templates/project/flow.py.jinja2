@@ -2,13 +2,10 @@
 
 Run locally:
     python -m {{ project_name | snake_case }}.flow run
-
-Deploy to Step Functions:
-    python -m {{ project_name | snake_case }}.flow step-functions create
 """
 
 from metaflow import FlowSpec, step, schedule
-from {{ project_name | snake_case }}.sdk.pipeline import {{ project_name | pascal_case }}ScoringPipeline
+from {{ project_name | snake_case }}.sdk.pipeline import {{ project_name | pascal_case }}BatchPipeline
 
 
 @schedule(daily=True)
@@ -18,7 +15,7 @@ class {{ project_name | pascal_case }}ScoringFlow(FlowSpec):
     @step
     def start(self):
         """Initialize pipeline and load model."""
-        self.pipeline = {{ project_name | pascal_case }}ScoringPipeline()
+        self.pipeline = {{ project_name | pascal_case }}BatchPipeline()
         self.pipeline.initialize()
         print(f"Initialized: {self.pipeline}")
         self.next(self.run_pipeline)

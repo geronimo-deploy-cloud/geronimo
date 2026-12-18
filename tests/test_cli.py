@@ -260,7 +260,7 @@ class TestCLIInit:
         """Test init rejects the removed --target flag."""
         result = self._run_init(temp_dir, "demo", "realtime", ["--target", "aws"])
         assert result.exit_code != 0
-        assert "--target" in result.output
+        assert "--target" in _strip_ansi(result.output)
 
     def test_init_realtime_readme_gdc_deploy(self, temp_dir):
         """Realtime README lists GDC deploy commands and no legacy infrastructure."""
@@ -269,6 +269,9 @@ class TestCLIInit:
         readme = (temp_dir / "readme-rt" / "README.md").read_text()
         assert "geronimo auth login" in readme
         assert "geronimo deploy up" in readme
+        assert "readme_rt.app:app" in readme
+        assert "api.main:app" not in readme
+        assert "monitoring/" not in readme
         assert "terraform" not in readme.lower()
         assert "azure-pipelines" not in readme.lower()
         assert "step-functions" not in readme.lower()
@@ -280,9 +283,17 @@ class TestCLIInit:
         readme = (temp_dir / "readme-batch" / "README.md").read_text()
         assert "geronimo auth login" in readme
         assert "geronimo deploy up" in readme
+        assert "monitoring/" not in readme
         assert "terraform" not in readme.lower()
         assert "azure-pipelines" not in readme.lower()
         assert "step-functions" not in readme.lower()
+
+        flow_source = (temp_dir / "readme-batch" / "src" / "readme_batch" / "flow.py").read_text()
+        pipeline_source = (temp_dir / "readme-batch" / "src" / "readme_batch" / "sdk" / "pipeline.py").read_text()
+        assert "class ReadmeBatchBatchPipeline(" in pipeline_source
+        assert "from readme_batch.sdk.pipeline import ReadmeBatchBatchPipeline" in flow_source
+        assert "ReadmeBatchBatchPipeline()" in flow_source
+        assert "ScoringPipeline" not in flow_source
 
     def test_init_excludes_pulumi_deps_realtime(self, temp_dir):
         """Realtime init does NOT include pulumi dependencies."""

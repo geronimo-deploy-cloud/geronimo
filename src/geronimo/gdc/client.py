@@ -3,7 +3,7 @@
 import os
 import json
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, cast
 
 import httpx
 
@@ -72,23 +72,38 @@ class GeronimoCloudClient:
         
         return user_data
 
-    def deploy_project(self, project_name: str, config: Dict[str, Any], zip_path: Path) -> Dict[str, Any]:
+    def deploy_project(
+        self,
+        project_name: str,
+        config: Dict[str, Any],
+        zip_path: Path,
+        version: Optional[str] = None,
+        artifact_uris: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
         """Deploy a project to the cloud.
         
         Args:
             project_name: Name of the project.
             config: Full deployment configuration.
             zip_path: Path to the zipped project artifacts.
+            version: Optional project version for the deployment record.
+            artifact_uris: Optional mapping of artifact name to storage URI.
         """
         if not self.token:
             raise RuntimeError("Not authenticated. Run 'geronimo auth login' first.")
 
+        payload: Dict[str, Any] = {
+            "project": project_name,
+            "config": config,
+        }
+        if version is not None:
+            payload["version"] = version
+        if artifact_uris:
+            payload["artifact_uris"] = artifact_uris
+
         # 1. Create deployment record
         with api_client(self.api_url, self.headers, operation="create_deployment") as client:
-            resp = client.post("/deployments", json={
-                "project": project_name,
-                "config": config
-            })
+            resp = client.post("/deployments", json=payload)
             resp.raise_for_status()
             deployment = resp.json()
             upload_url = deployment["upload_url"]
@@ -105,6 +120,22 @@ class GeronimoCloudClient:
             resp = client.post(f"/deployments/{deployment_id}/start")
             resp.raise_for_status()
             return resp.json()
+
+    def list_artifacts(
+        self, project_name: str, version: Optional[str] = None
+    ) -> list[Dict[str, Any]]:
+        """List artifacts registered in Geronimo Cloud for a project/version."""
+        if not self.token:
+            raise RuntimeError("Not authenticated. Run 'geronimo auth login' first.")
+
+        params: Dict[str, str] = {"project_name": project_name}
+        if version is not None:
+            params["version"] = version
+
+        with api_client(self.api_url, self.headers, operation="list_artifacts") as client:
+            resp = client.get("/artifacts", params=params)
+            resp.raise_for_status()
+            return cast(list[Dict[str, Any]], resp.json())
 
     def get_status(self, deployment_id: str) -> Dict[str, Any]:
         """Get deployment status."""

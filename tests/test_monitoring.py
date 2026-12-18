@@ -21,6 +21,20 @@ class TestMonitoringExports:
         assert MetricsCollector is not None
         assert MonitoringMiddleware is not None
 
+    def test_metrics_collector_imports_without_fastapi(self, monkeypatch):
+        """MetricsCollector remains importable even when fastapi/starlette are unavailable."""
+        monkeypatch.setitem(sys.modules, "fastapi", None)
+        monkeypatch.setitem(sys.modules, "starlette", None)
+        for mod_name in list(sys.modules):
+            if mod_name == "geronimo.monitoring" or mod_name.startswith("geronimo.monitoring."):
+                monkeypatch.delitem(sys.modules, mod_name)
+
+        mon = importlib.import_module("geronimo.monitoring")
+        collector = mon.MetricsCollector(project_name="no-fastapi")
+        assert collector.get_request_count() == 0
+        with pytest.raises(ModuleNotFoundError):
+            _ = mon.MonitoringMiddleware
+
 
 class TestMetricsCollector:
     """Tests for MetricsCollector and LatencyStats."""

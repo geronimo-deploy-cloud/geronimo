@@ -1,6 +1,6 @@
 """Pipeline definition - batch processing logic."""
 
-from geronimo.batch import BatchPipeline
+from geronimo.batch import BatchPipeline, OutputSpec
 from geronimo.batch.schedule import Schedule
 from .model import IrisBatchModel
 
@@ -21,6 +21,7 @@ class IrisBatchScoringPipeline(BatchPipeline):
     model_class = IrisBatchModel
     # Schedule: Run daily at 6:00 AM
     schedule = Schedule.daily(hour=6)
+    output = OutputSpec(destination="local", path="./outputs", format="parquet")
 
     def initialize(self):
         """Initialize pipeline.

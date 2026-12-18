@@ -5,10 +5,9 @@ It provides a unified framework for:
 - Data ingestion and validation from various sources (SQL, Warehouses)
 - Feature engineering and pipeline definition with fit/transform semantics
 - Model training, hyperparameter management, and artifact versioning
-- Automated infrastructure provisioning using Terraform and Production-grade deployment via Docker and CI/CD pipelines to AWS
-- Or managed deployments via Geronimo Deploy Cloud
+- Managed Kubernetes deployments via Geronimo Deploy Cloud (HTTP + remote MCP)
 """
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 __docformat__ = "google"

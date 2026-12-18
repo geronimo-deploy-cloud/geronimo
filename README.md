@@ -8,7 +8,7 @@ Geronimo is like **dbt for AI**:
 
 ### 🚀 Ship Models Faster
 
-Stop writing boilerplate. One command creates a runnable project with FastAPI endpoints, MCP Support, monitoring, and CI/CD ready to go.
+Stop writing boilerplate. One command creates a runnable project with FastAPI endpoints, remote MCP support, and lightweight request metrics ready to deploy to Kubernetes on Geronimo Deploy Cloud.
 
 ```bash
 geronimo init --name iris-realtime --framework sklearn --template realtime
@@ -29,14 +29,13 @@ Initializing project: iris-realtime
 
 ### 🧩 Simpler Development
 
-Define your model's **what**, not the **how**. The SDK has 4 components—each maps to one file:
+Define your model's **what**, not the **how**. The SDK has 3 core components—each maps to one file:
 
 | Component | File | Purpose |
 |-----------|------|---------|
 | **DataSource** | `data_sources.py` | Where your data comes from |
 | **FeatureSet** | `features.py` | How to transform raw data |
 | **Model** | `model.py` | Training and prediction logic |
-| **MonitoringConfig** | `monitoring_config.py` | Monitoring and drift detection settings |
 
 Then, depending on the template you choose, you'll also have:
 | Component | File | Purpose |
@@ -70,12 +69,6 @@ class IrisModel(Model):
     def train(self, X, y, params): ...
     def predict(self, X): ...
 ```
-##### monitoring_config.py — Configure monitoring
-```
-class IrisMonitoringConfig(MonitoringConfig):
-    drift_threshold = 0.1
-    alert_email = "[EMAIL_ADDRESS]"
-```
 
 #### Deployment Specific:
 
@@ -95,14 +88,14 @@ class IrisRealtimeEndpoint(Endpoint):
 
 ##### 🤖 GenAI Agent-Ready
 
-Every project is automatically exposed as an [MCP tool](https://modelcontextprotocol.io). AI agents like Claude can call your models directly—no extra work required.
+Every realtime project is automatically exposed as an [MCP server](https://modelcontextprotocol.io)—both remotely over Streamable HTTP at `/mcp` when deployed to Geronimo Deploy Cloud, and locally over stdio for desktop agents like Claude Desktop.
 
 ```json
 {
   "mcpServers": {
     "iris-realtime": {
       "command": "uv",
-      "args": ["run", "python", "-m", "iris-realtime.agent.server"]
+      "args": ["run", "python", "-m", "iris_realtime.agent"]
     }
   }
 }
@@ -135,8 +128,9 @@ geronimo config init
 
 The setup wizard lets you choose where to store trained models:
 - **local** — `~/.geronimo/artifacts` (default)
-- **s3** — Your S3 bucket
-- **cloud** — Geronimo Cloud (requires `geronimo auth login`)
+- **gdc** — Geronimo Deploy Cloud (requires `geronimo auth login`)
+
+MLflow is also supported via `ArtifactStore(backend="mlflow")` when installed with `pip install geronimo[mlflow]`.
 
 ### 2. Create a Project
 
@@ -148,9 +142,8 @@ Choose your template:
 
 | Template | Use Case | Output |
 |----------|----------|--------|
-| `realtime` | REST APIs, low-latency | FastAPI + monitoring |
-| `batch` | Scheduled jobs, bulk scoring | Metaflow + drift detection |
-| `both` | APIs + scheduled pipelines | Everything |
+| `realtime` | REST APIs, low-latency, remote MCP | FastAPI + `/mcp` + `gdc_` API-key auth + `/metrics` |
+| `batch` | Scheduled jobs, bulk scoring | Metaflow + `OutputSpec` |
 
 #### What You Get
 
@@ -163,8 +156,9 @@ my-model/
 │   │   ├── model.py            # train() + predict()
 │   │   ├── features.py         # Feature transformations
 │   │   ├── endpoint.py         # Request/response handling
-│   │   └── monitoring_config.py
-│   ├── app.py                  # FastAPI (auto-generated)
+│   │   └── data_sources.py     # Data source definitions
+│   ├── app.py                  # FastAPI + /mcp + /metrics (auto-generated)
+│   ├── agent.py                # MCP server (auto-generated)
 │   └── train.py                # Training script
 ├── geronimo.yaml               # Deployment config
 └── models/                     # Saved artifacts
@@ -176,33 +170,34 @@ my-model/
 
 | Integration | Purpose |
 |-------------|---------|
-| **MLflow** | Experiment tracking, artifact store |
-| **Snowflake/Postgres Connectors** | Data sources for training |
-| **CloudWatch** | Production metrics |
-| **Slack** | Alerts for drift/errors |
-| **MCP** | AI agent tool exposure |
+| **Geronimo Deploy Cloud (GDC)** | Managed Kubernetes hosting, artifact storage, auth keys, and live monitoring |
+| **MLflow** | Optional artifact store backend (`geronimo[mlflow]`) |
+| **Snowflake / Postgres / SQL Server** | Optional database connectors (`geronimo[databases]`) |
+| **MCP** | AI agent tool exposure (stdio & remote Streamable HTTP at `/mcp`) |
 
 ## Deploy to Production
 
-### Deploy Directly through Pulumi
-```bash
-geronimo deploy up --project my-model --target aws
-```
+Geronimo deploys models to managed Kubernetes hosted by **Geronimo Deploy Cloud (GDC)**, with built-in HTTP (`/predict`), remote Streamable HTTP MCP (`/mcp`), `gdc_` API-key auth, and live `/metrics`.
 
-### Deploy through CI/CD
 ```bash
-geronimo generate all
-```
-
-This will generate:
-- **Terraform** — ECS Fargate infrastructure
-- **Dockerfile** — Optimized for ML serving
-- **CI/CD** — Azure DevOps / GitHub Actions pipelines
-
-### Deploy to Geronimo Cloud (managed)
-```bash
+# Authenticate with Geronimo Deploy Cloud
 geronimo auth login
-geronimo deploy up --project my-model --target gdc
+
+# Deploy your model (builds container, provisions K8s + routing, waits until running)
+geronimo deploy up --project my-model
+
+# Check status and logs
+geronimo deploy status --deployment-id <id>
+geronimo deploy logs --deployment-id <id>
+
+# Tear down when finished
+geronimo deploy destroy --project my-model
+```
+
+To generate a serving `Dockerfile` for inspection or custom builds:
+
+```bash
+geronimo generate dockerfile
 ```
 
 ## Documentation

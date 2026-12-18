@@ -120,6 +120,15 @@ class TestArtifactStore:
         with pytest.raises(ValueError, match="Unknown backend type: s3"):
             ArtifactStore(project="p", version="1.0.0", backend="s3")
 
+    def test_mlflow_backend_exported(self):
+        """Test that MLFlowArtifactBackend is properly re-exported (not None)."""
+        import geronimo.artifacts as artifacts_mod
+        from geronimo.artifacts import MLFlowArtifactBackend
+        from geronimo.artifacts.mlflow_backend import MLFlowArtifactBackend as DirectCls
+
+        assert "MLFlowArtifactBackend" in artifacts_mod.__all__
+        assert MLFlowArtifactBackend is DirectCls
+
     def test_s3_bucket_param_removed(self, temp_dir: Path, monkeypatch):
         """Test that ArtifactStore no longer accepts or stores s3_bucket."""
         from geronimo.config import user_config

@@ -61,6 +61,16 @@ metrics = MetricsCollector(project_name=PROJECT_NAME)
 # Lazy-load endpoint
 _endpoint = None
 
+# Optional FastMCP ASGI app (created before lifespan so its session manager starts with FastAPI)
+mcp_app = None
+if ENABLE_MCP:
+    try:
+        from iris_realtime.agent import mcp
+
+        mcp_app = mcp.http_app(path="/")
+    except ImportError:
+        pass  # MCP dependencies not installed
+
 
 def get_endpoint():
     global _endpoint
@@ -75,7 +85,11 @@ async def lifespan(app: FastAPI):
     """Application lifecycle - load model on startup."""
     # Startup: pre-load model for faster first request
     get_endpoint()
-    yield
+    if mcp_app is not None:
+        async with mcp_app.lifespan(app):
+            yield
+    else:
+        yield
     # Shutdown: cleanup if needed
 
 
@@ -118,12 +132,34 @@ if AUTH_ENABLED:
 # MCP Agent Integration (AI agents can call your model via /mcp)
 # =============================================================================
 
-if ENABLE_MCP:
-    try:
-        from iris_realtime.agent import mcp
-        app.mount("/mcp", mcp.http_app())
-    except ImportError:
-        pass  # MCP dependencies not installed
+class _MCPExactPathASGI:
+    """Forward exact /mcp requests to mcp_app without a 307 trailing-slash redirect."""
+
+    def __init__(self, target):
+        self.target = target
+
+    async def __call__(self, scope, receive, send):
+        rewritten = dict(scope)
+        root_path = scope.get("root_path", "")
+        rewritten["app_root_path"] = scope.get("app_root_path", root_path)
+        rewritten["root_path"] = root_path + "/mcp"
+        rewritten["path"] = "/"
+        rewritten["raw_path"] = b"/"
+        await self.target(rewritten, receive, send)
+
+
+if mcp_app is not None:
+    from starlette.routing import Route
+
+    app.router.routes.append(
+        Route(
+            "/mcp",
+            endpoint=_MCPExactPathASGI(mcp_app),
+            methods=None,
+            include_in_schema=False,
+        )
+    )
+    app.mount("/mcp", mcp_app)
 
 
 # =============================================================================

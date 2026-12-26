@@ -1,0 +1,330 @@
+# PIPELINE DEFINITION
+# Name: gdc-batch-ml-pipeline
+# Description: 4-stage batch ML reference pipeline (load -> featurize -> train -> score). Intended recurring schedule: 0 6 * * * UTC (KFP recurring run cron: 0 0 6 * * *).
+# Outputs:
+#    Output: float
+components:
+  comp-featurize:
+    executorLabel: exec-featurize
+    inputDefinitions:
+      artifacts:
+        raw_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+    outputDefinitions:
+      artifacts:
+        features_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        scaler_artifact:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+  comp-load-data:
+    executorLabel: exec-load-data
+    outputDefinitions:
+      artifacts:
+        raw_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+  comp-score:
+    executorLabel: exec-score
+    inputDefinitions:
+      artifacts:
+        model_artifact:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        raw_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        scaler_artifact:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+    outputDefinitions:
+      artifacts:
+        predictions_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+  comp-train:
+    executorLabel: exec-train
+    inputDefinitions:
+      artifacts:
+        features_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+    outputDefinitions:
+      artifacts:
+        metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+        model_artifact:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+      parameters:
+        Output:
+          parameterType: NUMBER_DOUBLE
+deploymentSpec:
+  executors:
+    exec-featurize:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - featurize
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'pandas>=2.0.0'\
+          \ 'scikit-learn>=1.3.0' 'pyarrow>=14.0.0' 'joblib>=1.3.0'  &&  python3 -m\
+          \ pip install --quiet --no-warn-script-location 'kfp==2.18.3' '--no-deps'\
+          \ 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"$0\" \"$@\"\
+          \n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef featurize(\n    raw_dataset: Input[Dataset],\n    features_dataset:\
+          \ Output[Dataset],\n    scaler_artifact: Output[Model],\n) -> None:\n  \
+          \  \"\"\"Stage 2: Fit StandardScaler and emit transformed DataFrame + joblib\
+          \ scaler.\"\"\"\n    import joblib\n    import pandas as pd\n    from sklearn.preprocessing\
+          \ import StandardScaler\n\n    target_col = \"target\"\n    df = pd.read_parquet(raw_dataset.path)\n\
+          \    feature_cols = [c for c in df.columns if c != target_col]\n\n    scaler\
+          \ = StandardScaler()\n    scaled_values = scaler.fit_transform(df[feature_cols])\n\
+          \n    features_df = pd.DataFrame(scaled_values, columns=feature_cols, index=df.index)\n\
+          \    features_df[target_col] = df[target_col].values\n\n    features_df.to_parquet(features_dataset.path,\
+          \ index=False)\n    features_dataset.metadata[\"format\"] = \"parquet\"\n\
+          \    features_dataset.metadata[\"row_count\"] = len(features_df)\n\n   \
+          \ joblib.dump(scaler, scaler_artifact.path)\n    scaler_artifact.metadata[\"\
+          framework\"] = \"scikit-learn\"\n    scaler_artifact.metadata[\"artifact_type\"\
+          ] = \"StandardScaler\"\n    scaler_artifact.metadata[\"serialization\"]\
+          \ = \"joblib\"\n\n"
+        image: python:3.11-slim
+    exec-load-data:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - load_data
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'pandas>=2.0.0'\
+          \ 'scikit-learn>=1.3.0' 'pyarrow>=14.0.0' 'joblib>=1.3.0'  &&  python3 -m\
+          \ pip install --quiet --no-warn-script-location 'kfp==2.18.3' '--no-deps'\
+          \ 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"$0\" \"$@\"\
+          \n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef load_data(raw_dataset: Output[Dataset]) -> None:\n    \"\"\"\
+          Stage 1: Load iris dataset (stands in for a CloudNativePG SELECT).\"\"\"\
+          \n    from sklearn.datasets import load_iris\n\n    iris = load_iris(as_frame=True)\n\
+          \    df = iris.frame.copy()\n    df.to_parquet(raw_dataset.path, index=False)\n\
+          \    raw_dataset.metadata[\"format\"] = \"parquet\"\n    raw_dataset.metadata[\"\
+          row_count\"] = len(df)\n    raw_dataset.metadata[\"source\"] = \"sklearn.datasets.load_iris\"\
+          \n\n"
+        image: python:3.11-slim
+    exec-score:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - score
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'pandas>=2.0.0'\
+          \ 'scikit-learn>=1.3.0' 'pyarrow>=14.0.0' 'joblib>=1.3.0'  &&  python3 -m\
+          \ pip install --quiet --no-warn-script-location 'kfp==2.18.3' '--no-deps'\
+          \ 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"$0\" \"$@\"\
+          \n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef score(\n    raw_dataset: Input[Dataset],\n    scaler_artifact:\
+          \ Input[Model],\n    model_artifact: Input[Model],\n    predictions_dataset:\
+          \ Output[Dataset],\n) -> None:\n    \"\"\"Stage 4: Load scaler + model,\
+          \ score batch, write predictions Parquet.\"\"\"\n    import joblib\n   \
+          \ import pandas as pd\n\n    target_col = \"target\"\n    df = pd.read_parquet(raw_dataset.path)\n\
+          \    feature_cols = [c for c in df.columns if c != target_col]\n\n    scaler\
+          \ = joblib.load(scaler_artifact.path)\n    model = joblib.load(model_artifact.path)\n\
+          \n    X_scaled = pd.DataFrame(\n        scaler.transform(df[feature_cols]),\n\
+          \        columns=feature_cols,\n        index=df.index,\n    )\n    preds\
+          \ = model.predict(X_scaled)\n    probas = model.predict_proba(X_scaled)\n\
+          \n    result_df = pd.DataFrame(\n        {\n            \"row_id\": df.index,\n\
+          \            \"actual_target\": df[target_col].values,\n            \"prediction\"\
+          : preds,\n            \"confidence\": probas.max(axis=1),\n        }\n \
+          \   )\n    result_df.to_parquet(predictions_dataset.path, index=False)\n\
+          \    predictions_dataset.metadata[\"format\"] = \"parquet\"\n    predictions_dataset.metadata[\"\
+          row_count\"] = len(result_df)\n\n"
+        image: python:3.11-slim
+    exec-train:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - train
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'pandas>=2.0.0'\
+          \ 'scikit-learn>=1.3.0' 'pyarrow>=14.0.0' 'joblib>=1.3.0'  &&  python3 -m\
+          \ pip install --quiet --no-warn-script-location 'kfp==2.18.3' '--no-deps'\
+          \ 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"$0\" \"$@\"\
+          \n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef train(\n    features_dataset: Input[Dataset],\n    model_artifact:\
+          \ Output[Model],\n    metrics: Output[Metrics],\n) -> float:\n    \"\"\"\
+          Stage 3: Train RandomForestClassifier and emit model + accuracy metric.\"\
+          \"\"\n    import joblib\n    import pandas as pd\n    from sklearn.ensemble\
+          \ import RandomForestClassifier\n    from sklearn.metrics import accuracy_score\n\
+          \    from sklearn.model_selection import train_test_split\n\n    target_col\
+          \ = \"target\"\n    df = pd.read_parquet(features_dataset.path)\n    feature_cols\
+          \ = [c for c in df.columns if c != target_col]\n    X = df[feature_cols]\n\
+          \    y = df[target_col]\n\n    X_train, X_test, y_train, y_test = train_test_split(\n\
+          \        X, y, test_size=0.2, random_state=42, stratify=y\n    )\n\n   \
+          \ model = RandomForestClassifier(random_state=42)\n    model.fit(X_train,\
+          \ y_train)\n\n    accuracy = float(accuracy_score(y_test, model.predict(X_test)))\n\
+          \n    joblib.dump(model, model_artifact.path)\n    model_artifact.metadata[\"\
+          framework\"] = \"scikit-learn\"\n    model_artifact.metadata[\"estimator\"\
+          ] = \"RandomForestClassifier\"\n    model_artifact.metadata[\"serialization\"\
+          ] = \"joblib\"\n\n    metrics.log_metric(\"accuracy\", accuracy)\n    return\
+          \ accuracy\n\n"
+        image: python:3.11-slim
+pipelineInfo:
+  description: '4-stage batch ML reference pipeline (load -> featurize -> train ->
+    score). Intended recurring schedule: 0 6 * * * UTC (KFP recurring run cron: 0
+    0 6 * * *).'
+  name: gdc-batch-ml-pipeline
+root:
+  dag:
+    outputs:
+      parameters:
+        Output:
+          valueFromParameter:
+            outputParameterKey: Output
+            producerSubtask: train
+    tasks:
+      featurize:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-featurize
+        dependentTasks:
+        - load-data
+        inputs:
+          artifacts:
+            raw_dataset:
+              taskOutputArtifact:
+                outputArtifactKey: raw_dataset
+                producerTask: load-data
+        taskInfo:
+          name: featurize
+      load-data:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-load-data
+        taskInfo:
+          name: load-data
+      score:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-score
+        dependentTasks:
+        - featurize
+        - load-data
+        - train
+        inputs:
+          artifacts:
+            model_artifact:
+              taskOutputArtifact:
+                outputArtifactKey: model_artifact
+                producerTask: train
+            raw_dataset:
+              taskOutputArtifact:
+                outputArtifactKey: raw_dataset
+                producerTask: load-data
+            scaler_artifact:
+              taskOutputArtifact:
+                outputArtifactKey: scaler_artifact
+                producerTask: featurize
+        taskInfo:
+          name: score
+      train:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-train
+        dependentTasks:
+        - featurize
+        inputs:
+          artifacts:
+            features_dataset:
+              taskOutputArtifact:
+                outputArtifactKey: features_dataset
+                producerTask: featurize
+        taskInfo:
+          name: train
+  outputDefinitions:
+    parameters:
+      Output:
+        parameterType: NUMBER_DOUBLE
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.18.3

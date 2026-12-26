@@ -1,0 +1,184 @@
+# Argo CronWorkflow scheduling the 4-stage batch ML DAG daily at 06:00 UTC.
+#
+# In production GDC deployments, the workflowSpec below can be extracted into a
+# shared `WorkflowTemplate` referenced via `workflowTemplateRef` so on-demand
+# `Workflow` runs and scheduled `CronWorkflow` runs share one template.
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata:
+  name: gdc-batch-ml-daily
+  labels:
+    app.kubernetes.io/part-of: geronimo-deploy-cloud
+    gdc.dev/pipeline: batch-ml-reference
+spec:
+  schedule: "0 6 * * *"
+  timezone: "UTC"
+  concurrencyPolicy: "Forbid"
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 7
+  workflowSpec:
+    entrypoint: batch-ml-dag
+    serviceAccountName: gdc-batch-runner
+    artifactRepositoryRef:
+      configMap: gdc-artifact-repositories
+      key: gcs-default
+    arguments:
+      parameters:
+        - name: image
+          value: us-central1-docker.pkg.dev/gdc-project/pipelines/batch-ml:latest
+        - name: gcs-bucket
+          value: gdc-tenant-a-artifacts
+        - name: cnpg-secret-name
+          value: cnpg-app-credentials
+    templates:
+      - name: batch-ml-dag
+        dag:
+          tasks:
+            - name: load
+              template: load-data
+            - name: featurize
+              dependencies: [load]
+              template: featurize-data
+              arguments:
+                artifacts:
+                  - name: raw-data
+                    from: "{{tasks.load.outputs.artifacts.raw-data}}"
+            - name: train
+              dependencies: [featurize]
+              template: train-model
+              arguments:
+                artifacts:
+                  - name: features
+                    from: "{{tasks.featurize.outputs.artifacts.features}}"
+            - name: score
+              dependencies: [load, featurize, train]
+              template: score-batch
+              arguments:
+                artifacts:
+                  - name: raw-data
+                    from: "{{tasks.load.outputs.artifacts.raw-data}}"
+                  - name: scaler
+                    from: "{{tasks.featurize.outputs.artifacts.scaler}}"
+                  - name: model
+                    from: "{{tasks.train.outputs.artifacts.model}}"
+
+      - name: load-data
+        container:
+          image: "{{workflow.parameters.image}}"
+          command: [python, /app/steps.py, load]
+          args: [--raw-out, /tmp/work/raw_data.parquet]
+          envFrom:
+            - secretRef:
+                name: "{{workflow.parameters.cnpg-secret-name}}"
+                optional: true
+        outputs:
+          artifacts:
+            - name: raw-data
+              path: /tmp/work/raw_data.parquet
+              archive:
+                none: {}
+              gcs:
+                bucket: "{{workflow.parameters.gcs-bucket}}"
+                key: "runs/{{workflow.name}}/raw_data.parquet"
+
+      - name: featurize-data
+        inputs:
+          artifacts:
+            - name: raw-data
+              path: /tmp/work/raw_data.parquet
+        container:
+          image: "{{workflow.parameters.image}}"
+          command: [python, /app/steps.py, featurize]
+          args:
+            - --raw-in
+            - /tmp/work/raw_data.parquet
+            - --features-out
+            - /tmp/work/features.parquet
+            - --scaler-out
+            - /tmp/work/scaler.joblib
+        outputs:
+          artifacts:
+            - name: features
+              path: /tmp/work/features.parquet
+              archive:
+                none: {}
+              gcs:
+                bucket: "{{workflow.parameters.gcs-bucket}}"
+                key: "runs/{{workflow.name}}/features.parquet"
+            - name: scaler
+              path: /tmp/work/scaler.joblib
+              archive:
+                none: {}
+              gcs:
+                bucket: "{{workflow.parameters.gcs-bucket}}"
+                key: "runs/{{workflow.name}}/scaler.joblib"
+
+      - name: train-model
+        inputs:
+          artifacts:
+            - name: features
+              path: /tmp/work/features.parquet
+        container:
+          image: "{{workflow.parameters.image}}"
+          command: [python, /app/steps.py, train]
+          args:
+            - --features-in
+            - /tmp/work/features.parquet
+            - --model-out
+            - /tmp/work/model.joblib
+            - --metrics-out
+            - /tmp/work/metrics.json
+            - --accuracy-out
+            - /tmp/work/accuracy.txt
+        outputs:
+          parameters:
+            - name: accuracy
+              valueFrom:
+                path: /tmp/work/accuracy.txt
+          artifacts:
+            - name: model
+              path: /tmp/work/model.joblib
+              archive:
+                none: {}
+              gcs:
+                bucket: "{{workflow.parameters.gcs-bucket}}"
+                key: "runs/{{workflow.name}}/model.joblib"
+            - name: metrics
+              path: /tmp/work/metrics.json
+              archive:
+                none: {}
+              gcs:
+                bucket: "{{workflow.parameters.gcs-bucket}}"
+                key: "runs/{{workflow.name}}/metrics.json"
+
+      - name: score-batch
+        inputs:
+          artifacts:
+            - name: raw-data
+              path: /tmp/work/raw_data.parquet
+            - name: scaler
+              path: /tmp/work/scaler.joblib
+            - name: model
+              path: /tmp/work/model.joblib
+        container:
+          image: "{{workflow.parameters.image}}"
+          command: [python, /app/steps.py, score]
+          args:
+            - --raw-in
+            - /tmp/work/raw_data.parquet
+            - --scaler-in
+            - /tmp/work/scaler.joblib
+            - --model-in
+            - /tmp/work/model.joblib
+            - --predictions-out
+            - /tmp/work/predictions.parquet
+        outputs:
+          artifacts:
+            - name: predictions
+              path: /tmp/work/predictions.parquet
+              archive:
+                none: {}
+              gcs:
+                bucket: "{{workflow.parameters.gcs-bucket}}"
+                key: "runs/{{workflow.name}}/predictions.parquet"

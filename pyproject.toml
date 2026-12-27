@@ -44,9 +44,14 @@ databases = [
     "psycopg2-binary>=2.9.0",
     "pyodbc>=5.0.0",
 ]
+postgres = [
+    "asyncpg>=0.29.0",
+    "sqlalchemy[asyncio]>=2.0.25",
+]
 all = [
     "geronimo[mlflow]",
     "geronimo[databases]",
+    "geronimo[postgres]",
 ]
 
 

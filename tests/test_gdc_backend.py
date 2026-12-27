@@ -163,7 +163,17 @@ class TestArtifactStoreIntegration:
     
     def test_gdc_backend_selection(self):
         """Test that setting backend='gdc' uses the GDC backend."""
-        with patch("geronimo.artifacts.gdc_backend.GeronimoDeployCloudArtifactBackend") as MockBackend:
+        from geronimo.config.user_config import UserConfig
+
+        with (
+            patch(
+                "geronimo.config.user_config.load_user_config",
+                return_value=UserConfig(),
+            ),
+            patch(
+                "geronimo.artifacts.gdc_backend.GeronimoDeployCloudArtifactBackend"
+            ) as MockBackend,
+        ):
             # Setup mock
             mock_instance = MagicMock()
             mock_instance.save.return_value = ("s3://uri", 100)

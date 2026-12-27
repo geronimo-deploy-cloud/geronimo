@@ -117,6 +117,8 @@ class GeronimoCloudTarget:
             payload["infrastructure"] = yaml_cfg.infrastructure.model_dump(mode="json")
             payload["monitoring"] = yaml_cfg.monitoring.model_dump(mode="json")
             payload["model"] = yaml_cfg.model.model_dump(mode="json")
+            if yaml_cfg.database is not None:
+                payload["database"] = yaml_cfg.database.model_dump(mode="json")
         return payload
 
     def _resolve_artifact_uris(self, version: str) -> Dict[str, str]:
@@ -190,14 +192,16 @@ class GeronimoCloudTarget:
 
             time.sleep(5)
 
-    def destroy(self) -> Dict[str, Any]:
+    def destroy(self, purge_db: bool = False) -> Dict[str, Any]:
         """Destroy cloud resources."""
         print(f"Teardown requested for project '{self.project}'")
         try:
             deployment_id = self.client.get_active_deployment(self.project)
             if not deployment_id:
                 raise RuntimeError(f"No active cloud deployment found for project '{self.project}'")
-                
+
+            if purge_db:
+                return self.client.teardown(deployment_id, purge_db=True)
             return self.client.teardown(deployment_id)
         except Exception as e:
             # Raise a clear message specifically for CLI handler

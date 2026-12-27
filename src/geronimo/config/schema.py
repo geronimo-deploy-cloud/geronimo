@@ -4,7 +4,7 @@ This module defines Pydantic models for the geronimo.yaml configuration file.
 """
 
 from enum import Enum
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -31,6 +31,46 @@ class AlertType(str, Enum):
 
     SLACK = "slack"
     EMAIL = "email"
+
+
+class PostgresExtension(str, Enum):
+    """Supported opt-in PostgreSQL extensions."""
+
+    POSTGIS = "postgis"
+    PGVECTOR = "pgvector"
+    PG_TRGM = "pg_trgm"
+    BTREE_GIST = "btree_gist"
+
+
+class DatabaseProvider(str, Enum):
+    """Supported PostgreSQL database providers."""
+
+    CNPG = "cnpg"
+    CLOUDSQL_SHARED = "cloudsql-shared"
+    CLOUDSQL_DEDICATED = "cloudsql-dedicated"
+
+
+class DatabaseProfile(str, Enum):
+    """Database sizing profile."""
+
+    MICRO = "micro"
+    STANDARD = "standard"
+    HIGH_CPU = "high-cpu"
+    PROD_HA = "prod-ha"
+
+
+class DatabaseStorageClass(str, Enum):
+    """Kubernetes storage class for transactional database volumes."""
+
+    STANDARD_RWO = "standard-rwo"
+    PREMIUM_RWO = "premium-rwo"
+
+
+class AnalyticalAccessMode(str, Enum):
+    """Access mode for the company-level analytical database."""
+
+    RO = "ro"
+    RW = "rw"
 
 
 # ============================================================================
@@ -262,6 +302,103 @@ class BatchConfig(BaseModel):
     )
 
 
+class DatabasePoolingConfig(BaseModel):
+    """Connection pooling configuration for transactional PostgreSQL."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = Field(default=True, description="Enable connection pooling")
+    pool_mode: Literal["transaction", "session"] = Field(
+        default="transaction", description="PgBouncer pool mode"
+    )
+    max_client_conn: int = Field(
+        default=1000, ge=10, description="Maximum client connections"
+    )
+    default_pool_size: int = Field(
+        default=20, ge=1, description="Default server pool size"
+    )
+
+
+class DatabaseHibernationConfig(BaseModel):
+    """Hibernation configuration for idle transactional databases."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = Field(default=False, description="Enable scale-to-zero hibernation")
+    idle_minutes: int = Field(
+        default=30, ge=5, description="Idle duration in minutes before hibernating"
+    )
+
+
+class TransactionalDatabaseConfig(BaseModel):
+    """Per-project transactional PostgreSQL configuration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = Field(
+        default=False, description="Enable per-project transactional database"
+    )
+    provider: DatabaseProvider = Field(
+        default=DatabaseProvider.CNPG, description="Database provider backend"
+    )
+    profile: DatabaseProfile = Field(
+        default=DatabaseProfile.STANDARD, description="Compute/memory sizing profile"
+    )
+    storage_size: str = Field(
+        default="10Gi",
+        pattern=r"^[1-9][0-9]*(Gi|Mi)$",
+        description="Persistent volume size (e.g. 10Gi, 512Mi)",
+    )
+    storage_class: DatabaseStorageClass = Field(
+        default=DatabaseStorageClass.STANDARD_RWO,
+        description="Kubernetes storage class",
+    )
+    extensions: list[PostgresExtension] = Field(
+        default_factory=list,
+        description="Opt-in PostgreSQL extensions (defaults to vanilla PostgreSQL 18)",
+    )
+    pooling: DatabasePoolingConfig = Field(default_factory=DatabasePoolingConfig)
+    hibernation: DatabaseHibernationConfig = Field(
+        default_factory=DatabaseHibernationConfig
+    )
+    query_timeout_ms: int = Field(
+        default=5000,
+        ge=100,
+        le=300000,
+        description="Statement timeout in milliseconds",
+    )
+    read_only_queries: bool = Field(
+        default=True, description="Restrict ad-hoc/MCP queries to read-only"
+    )
+
+
+class AnalyticalDatabaseConfig(BaseModel):
+    """Company-level mono analytical PostgreSQL configuration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = Field(
+        default=False, description="Enable access to the mono analytical database"
+    )
+    access: AnalyticalAccessMode = Field(
+        default=AnalyticalAccessMode.RW,
+        description="Access mode for the analytical database",
+    )
+
+
+class DatabaseConfig(BaseModel):
+    """Database configuration for transactional and analytical PostgreSQL."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    transactional: TransactionalDatabaseConfig = Field(
+        default_factory=TransactionalDatabaseConfig
+    )
+    analytical: AnalyticalDatabaseConfig = Field(
+        default_factory=AnalyticalDatabaseConfig
+    )
+
+
 # ============================================================================
 # Main Configuration
 # ============================================================================
@@ -284,4 +421,5 @@ class GeronimoConfig(BaseModel):
     monitoring: MonitoringConfig = Field(default_factory=MonitoringConfig)
     deployment: DeploymentConfig = Field(default_factory=DeploymentConfig)
     batch: Optional[BatchConfig] = Field(default=None)
+    database: Optional[DatabaseConfig] = Field(default=None)
 

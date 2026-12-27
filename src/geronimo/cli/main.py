@@ -350,13 +350,23 @@ def deploy_destroy(
         "-f",
         help="Skip confirmation prompt.",
     ),
+    purge_db: bool = typer.Option(
+        False,
+        "--purge-db",
+        help="Permanently delete the project's transactional database.",
+    ),
 ) -> None:
     """Destroy deployed infrastructure.
     
     Removes all resources created by 'deploy up'.
     """
     if not force:
-        confirm = typer.confirm(f"Destroy all resources for {project}?")
+        prompt = f"Destroy all resources for {project}?"
+        if purge_db:
+            prompt = (
+                f"Destroy all resources and permanently delete the database for {project}?"
+            )
+        confirm = typer.confirm(prompt)
         if not confirm:
             console.print("[yellow]Aborted.[/yellow]")
             raise typer.Exit()
@@ -366,7 +376,7 @@ def deploy_destroy(
     try:
         from geronimo.gdc.target import GeronimoCloudTarget
 
-        GeronimoCloudTarget(project=project).destroy()
+        GeronimoCloudTarget(project=project).destroy(purge_db=purge_db)
 
         console.print("[green]✓ Resources destroyed.[/green]")
         
@@ -391,6 +401,17 @@ def deploy_status(
     try:
         status_data = client.get_status(deployment_id)
         console.print(f"[bold blue]Status for {deployment_id}:[/bold blue] {status_data.get('status')}")
+        database = status_data.get("database")
+        if isinstance(database, dict):
+            extensions = database.get("extensions") or []
+            console.print("[bold blue]Database:[/bold blue]")
+            console.print(f"  Transactional: {database.get('transactional_status')}")
+            if database.get("provider"):
+                console.print(f"  Provider: {database['provider']}")
+            ext_display = ", ".join(extensions) if extensions else "none"
+            console.print(f"  Extensions: {ext_display}")
+            analytical_bound = "yes" if database.get("analytical_bound") else "no"
+            console.print(f"  Analytical bound: {analytical_bound}")
         if 'error' in status_data and status_data['error']:
             console.print(f"[red]Error:[/red] {status_data['error']}")
     except Exception as e:

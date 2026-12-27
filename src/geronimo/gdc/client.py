@@ -33,7 +33,7 @@ class GeronimoCloudClient:
             api_url: Optional API URL override.
             token: Optional auth token. If not provided, tries to load from credentials file.
         """
-        self.api_url = api_url or os.getenv("GERONIMO_API_URL", self.DEFAULT_API_URL)
+        self.api_url = api_url or os.getenv("GERONIMO_API_URL") or self.DEFAULT_API_URL
         self.token = token or self._load_token()
         
         self.headers = {
@@ -48,7 +48,7 @@ class GeronimoCloudClient:
         if creds_path.exists():
             try:
                 data = json.loads(creds_path.read_text())
-                return data.get("token")
+                return cast(Optional[str], data.get("token"))
             except Exception:
                 return None
         return None
@@ -70,7 +70,7 @@ class GeronimoCloudClient:
         self.token = token
         self.headers["Authorization"] = f"Bearer {token}"
         
-        return user_data
+        return cast(Dict[str, Any], user_data)
 
     def deploy_project(
         self,
@@ -119,7 +119,7 @@ class GeronimoCloudClient:
         with api_client(self.api_url, self.headers, operation="start_deployment") as client:
             resp = client.post(f"/deployments/{deployment_id}/start")
             resp.raise_for_status()
-            return resp.json()
+            return cast(Dict[str, Any], resp.json())
 
     def list_artifacts(
         self, project_name: str, version: Optional[str] = None
@@ -142,7 +142,7 @@ class GeronimoCloudClient:
         with api_client(self.api_url, self.headers, operation="get_status") as client:
             resp = client.get(f"/deployments/{deployment_id}")
             resp.raise_for_status()
-            return resp.json()
+            return cast(Dict[str, Any], resp.json())
 
     def get_active_deployment(self, project_name: str) -> Optional[str]:
         """Get the ID of the running deployment for a project.
@@ -156,7 +156,7 @@ class GeronimoCloudClient:
             deployments = resp.json().get("deployments", [])
             for dep in deployments:
                 if dep.get("project_name") == project_name and dep.get("status") == "running":
-                    return dep.get("id")
+                    return cast(Optional[str], dep.get("id"))
             return None
 
     def get_logs(self, deployment_id: str) -> str:
@@ -166,15 +166,21 @@ class GeronimoCloudClient:
             resp.raise_for_status()
             return "\n".join(resp.json().get("logs", []))
 
-    def teardown(self, deployment_id: str) -> Dict[str, Any]:
+    def teardown(self, deployment_id: str, purge_db: bool = False) -> Dict[str, Any]:
         """Teardown a deployment."""
         with api_client(self.api_url, self.headers, operation="teardown") as client:
-            resp = client.delete(f"/deployments/{deployment_id}")
+            if purge_db:
+                resp = client.delete(
+                    f"/deployments/{deployment_id}",
+                    params={"purge_db": "true"},
+                )
+            else:
+                resp = client.delete(f"/deployments/{deployment_id}")
             resp.raise_for_status()
             # GDC deletes return 204 No Content with no body.
             if resp.status_code == 204:
                 return {}
-            return resp.json()
+            return cast(Dict[str, Any], resp.json())
 
     def sync_keys(self, keys: list[Dict[str, Any]]) -> Dict[str, Any]:
         """Sync local API keys to Geronimo Cloud.
@@ -195,4 +201,4 @@ class GeronimoCloudClient:
         with api_client(self.api_url, self.headers, operation="sync_keys") as client:
             resp = client.post("/inference-keys/sync", json={"keys": keys})
             resp.raise_for_status()
-            return resp.json()
+            return cast(Dict[str, Any], resp.json())

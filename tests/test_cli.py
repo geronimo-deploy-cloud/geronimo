@@ -3,6 +3,7 @@
 import os
 import re
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from typer.testing import CliRunner
@@ -538,3 +539,80 @@ class TestCLIDeploy:
         output = _strip_ansi(result.output)
         assert "--target" not in output
         assert "--stack" not in output
+        assert "--purge-db" in output
+
+    def test_deploy_destroy_passes_purge_db_false_by_default(self):
+        """Test deploy destroy defaults purge_db to False."""
+        with patch("geronimo.gdc.target.GeronimoCloudTarget") as mock_target_cls:
+            result = runner.invoke(app, ["deploy", "destroy", "--project", "my-proj", "--force"])
+        assert result.exit_code == 0
+        mock_target_cls.assert_called_once_with(project="my-proj")
+        mock_target_cls.return_value.destroy.assert_called_once_with(purge_db=False)
+
+    def test_deploy_destroy_passes_purge_db_flag(self):
+        """Test deploy destroy --purge-db forwards purge_db=True and warns in prompt."""
+        with patch("geronimo.gdc.target.GeronimoCloudTarget") as mock_target_cls:
+            result = runner.invoke(
+                app,
+                ["deploy", "destroy", "--project", "my-proj", "--purge-db"],
+                input="y\n",
+            )
+        assert result.exit_code == 0
+        assert "permanently delete the database" in result.output
+        mock_target_cls.assert_called_once_with(project="my-proj")
+        mock_target_cls.return_value.destroy.assert_called_once_with(purge_db=True)
+
+    def test_deploy_status_without_database(self):
+        """Test deploy status omits Database section when absent."""
+        with patch("geronimo.gdc.client.GeronimoCloudClient") as mock_client_cls:
+            mock_client_cls.return_value.get_status.return_value = {
+                "status": "running",
+            }
+            result = runner.invoke(app, ["deploy", "status", "--deployment-id", "dep-1"])
+        assert result.exit_code == 0
+        output = _strip_ansi(result.output)
+        assert "Status for dep-1: running" in output
+        assert "Database:" not in output
+
+    def test_deploy_status_with_database(self):
+        """Test deploy status renders non-secret database status from GDC #54 schema."""
+        with patch("geronimo.gdc.client.GeronimoCloudClient") as mock_client_cls:
+            mock_client_cls.return_value.get_status.return_value = {
+                "status": "running",
+                "database": {
+                    "transactional_status": "ready",
+                    "provider": "cnpg",
+                    "extensions": ["postgis", "pgvector"],
+                    "analytical_bound": True,
+                },
+            }
+            result = runner.invoke(app, ["deploy", "status", "--deployment-id", "dep-2"])
+        assert result.exit_code == 0
+        output = _strip_ansi(result.output)
+        assert "Status for dep-2: running" in output
+        assert "Database:" in output
+        assert "Transactional: ready" in output
+        assert "Provider: cnpg" in output
+        assert "Extensions: postgis, pgvector" in output
+        assert "Analytical bound: yes" in output
+
+    def test_deploy_status_with_minimal_database(self):
+        """Test deploy status handles null provider, empty extensions, and unbound analytical DB."""
+        with patch("geronimo.gdc.client.GeronimoCloudClient") as mock_client_cls:
+            mock_client_cls.return_value.get_status.return_value = {
+                "status": "running",
+                "database": {
+                    "transactional_status": "disabled",
+                    "provider": None,
+                    "extensions": [],
+                    "analytical_bound": False,
+                },
+            }
+            result = runner.invoke(app, ["deploy", "status", "--deployment-id", "dep-3"])
+        assert result.exit_code == 0
+        output = _strip_ansi(result.output)
+        assert "Database:" in output
+        assert "Transactional: disabled" in output
+        assert "Provider:" not in output
+        assert "Extensions: none" in output
+        assert "Analytical bound: no" in output

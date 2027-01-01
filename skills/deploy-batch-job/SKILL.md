@@ -1,0 +1,56 @@
+---
+name: deploy-batch-job
+description: Scaffold, validate, deploy, trigger, and inspect a scheduled containerized Python batch job on Geronimo Cloud (Flyte /v1/batch-jobs).
+---
+
+# Deploy Batch Job
+
+Use this skill to build and operate a `batch` workload executed via Flyte `/v1/batch-jobs`.
+
+## Checklist
+
+1. **Scaffold the workload:**
+   ```bash
+   geronimo init batch <name>
+   ```
+
+2. **Configure `geronimo.yaml` (v2):**
+   - Set `schema_version: "2"`, `type: batch`, non-empty `entrypoint` (e.g., `python -m src.job`), 5-field cron `schedule` (e.g., `"0 2 * * *"`), `timeout_seconds` (`60`–`86400`), and `dockerfile: Dockerfile`.
+   - Keep `resources` within limits (`cpu` `100m`–`4000m`, `memory` `128Mi`–`8192Mi`, `min_replicas`/`max_replicas` `1`–`3`).
+   - Declare credentials as uppercase env var names under `secrets:` — never plaintext in `env:`.
+
+3. **Implement the job entrypoint (`src/job.py`):**
+   - Support `--dry-run` so it performs no external side effects and exits `0`.
+   - Emit structured JSON log lines (via `json.dumps`) to `stdout` with fields such as `timestamp`, `level`, `event`, `job`, `dry_run`, and `status`.
+   - Zero hardcoded local paths (`/Users/`, `/home/`, `C:\`) anywhere in workload Python files outside `tests/`; read paths and URIs from env vars or CLI arguments.
+   - Verify locally with `geronimo dev -p <dir>` and `uv run pytest`.
+
+4. **Verify container hygiene (`Dockerfile` and `.dockerignore`):**
+   - Pin every `FROM` base image to an explicit version tag or `@sha256:` digest (never `:latest` or untagged).
+   - Run the final stage as non-root `USER 1000:1000`.
+   - Include `.venv`, `.git`, and `.env` in `.dockerignore`.
+   - Keep the built image size at or below `2048 MB`.
+
+5. **Document the workload in OKF (`knowledge/overview.md`):**
+   - Keep valid `---` YAML frontmatter with `type: workload-overview`.
+   - Document inputs, `--dry-run` behavior, JSON log outputs, schedule, and domain assumptions; ensure all relative links resolve.
+   - After deployment, query docs with `cloud.list_knowledge` and `cloud.read_knowledge`.
+
+6. **Run static + runtime validation:**
+   ```bash
+   geronimo validate --runtime --format json -p <dir>
+   ```
+   The runtime probe scans for hardcoded local paths, runs the container as UID `1000:1000` with `--dry-run` expecting exit code `0`, and warns if no structured JSON object log line is emitted. Fix every error until `status` is `"passed"` and copy the emitted `validation_hash`.
+
+7. **Ensure cloud auth:**
+   Authenticate with a `gdc_` API key via `GERONIMO_API_KEY` or `geronimo auth login`.
+
+8. **Deploy preview:**
+   - Call `cloud.deploy_preview(validation_hash=<hash>, path=<dir>, workload_id=<id>)`.
+   - Confirm readiness with `cloud.get_status(workload_id=<id>)`.
+
+9. **Trigger and monitor a run (Flyte `/v1/batch-jobs`):**
+   - Call `cloud.trigger_batch(job_id=<job_id>, parameters=<dict_or_none>)` (`POST /v1/batch-jobs/{job_id}/runs`).
+   - If the response returns HTTP `202` (`approval_required: true`), pause for human approval and re-invoke with `approval_id=<approval_id>`.
+   - Inspect execution results with `cloud.get_job_run(job_id=<job_id>, run_id=<run_id>)` (`GET /v1/batch-jobs/{job_id}/runs/{run_id}/summary`) and bounded errors via `cloud.tail_logs(workload_id=<id>, level="ERROR")`.
+   - When ready for scheduled production runs, promote via HITL `cloud.deploy_prod(workload_id=<id>)`.

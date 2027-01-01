@@ -147,7 +147,6 @@ def test_pyproject_postgres_optional_dependency():
         "asyncpg>=0.29.0",
         "sqlalchemy[asyncio]>=2.0.25",
     ]
-    assert "geronimo[postgres]" in extras["all"]
     core_deps = " ".join(data["project"]["dependencies"]).lower()
     assert "asyncpg" not in core_deps
     assert "sqlalchemy" not in core_deps

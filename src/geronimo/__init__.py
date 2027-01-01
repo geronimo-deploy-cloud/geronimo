@@ -1,11 +1,7 @@
-"""Geronimo - MLOps Deployment Platform.
+"""Geronimo - AI Agent Harness.
 
-Geronimo is a comprehensive platform for automating the end-to-end machine learning lifecycle.
-It provides a unified framework for:
-- Data ingestion and validation from various sources (SQL, Warehouses)
-- Feature engineering and pipeline definition with fit/transform semantics
-- Model training, hyperparameter management, and artifact versioning
-- Managed Kubernetes deployments via Geronimo Deploy Cloud (HTTP + remote MCP)
+Geronimo provides the CLI, workload contracts, cloud client, and serving auth
+primitives for building and deploying AI agent workloads on Geronimo Deploy Cloud.
 """
 
 __version__ = "0.6.0"

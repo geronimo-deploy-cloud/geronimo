@@ -1,20 +1,9 @@
 """Geronimo Serving Module.
 
-The serving module provides the infrastructure for exposing trained models as
-scalable API endpoints. It handles request parsing, feature transformation,
-and model inference.
-
-Key features:
-- Fast API integration for high-performance serving.
-- Automatic generation of OpenAPI (Swagger) documentation.
-- Support for batch and real-time inference requests.
-- Health checks and monitoring endpoints.
-
-Endpoints are automatically Dockerized and deployed to the target infrastructure.
+Provides authentication utilities (API keys, configuration, and middleware) for
+workloads deployed to Geronimo Deploy Cloud.
 """
 
-from geronimo.serving.endpoint import Endpoint
-
-__all__ = ["Endpoint"]
+__all__: list[str] = []
 
 __docformat__ = "google"

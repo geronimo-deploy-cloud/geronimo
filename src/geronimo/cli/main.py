@@ -3,7 +3,9 @@
 This module provides the primary CLI interface using Typer.
 """
 
+import json
 from pathlib import Path
+import sys
 from typing import cast
 
 import typer
@@ -16,6 +18,7 @@ from geronimo.cli.keys_cmd import keys_app
 from geronimo.cli.runner import run_build_dry_run, run_dev
 from geronimo.cli.scaffold import WorkloadType, scaffold_workload
 from geronimo.contracts import ManifestValidationError
+from geronimo.sensors import SensorInfraError, ValidationReport, run_static_validation
 
 # Create the main Typer app
 app = typer.Typer(
@@ -143,6 +146,86 @@ def build(
         raise typer.Exit(code=1)
     if rc != 0:
         raise typer.Exit(code=rc)
+
+
+def _render_validation_text(report: ValidationReport) -> None:
+    """Render a human-readable validation report using Rich."""
+    if report.status == "passed":
+        console.print(
+            Panel.fit(
+                f"[bold green]✓ Validation passed[/bold green]\n"
+                f"Workload: [cyan]{report.workload}[/cyan] ({report.type})\n"
+                f"Checks: {report.passed} passed, {report.failed} failed\n"
+                f"Hash: [dim]{report.validation_hash}[/dim]",
+                border_style="green",
+            )
+        )
+        return
+
+    console.print(
+        Panel.fit(
+            f"[bold red]✗ Validation failed[/bold red]\n"
+            f"Workload: [cyan]{report.workload}[/cyan] ({report.type})\n"
+            f"Checks: {report.passed} passed, {report.failed} failed",
+            border_style="red",
+        )
+    )
+    for violation in report.violations:
+        location = (
+            f"{violation.file}:{violation.line}"
+            if violation.line is not None
+            else violation.file
+        )
+        color = "red" if violation.severity == "error" else "yellow"
+        console.print(
+            f"\n[{color}][{violation.severity.upper()}][/{color}] "
+            f"[bold]{violation.code}[/bold] ({location})"
+        )
+        console.print(f"  {violation.message}")
+        console.print(f"  [bold]Remediation:[/bold] {violation.remediation}")
+        if violation.example:
+            console.print(f"  [dim]Example:[/dim]\n{violation.example.rstrip()}")
+
+
+@app.command()
+def validate(
+    path: Path = typer.Option(
+        Path("."),
+        "--path",
+        "-p",
+        help="Path to the workload directory containing geronimo.yaml.",
+    ),
+    output_format: str = typer.Option(
+        "text",
+        "--format",
+        "-f",
+        help="Output format: json or text.",
+    ),
+) -> None:
+    """Run static validation sensors against a workload directory."""
+    if output_format not in ("json", "text"):
+        err_msg = f"Unsupported format '{output_format}'. Expected 'json' or 'text'."
+        Console(stderr=True).print(f"[bold red]Error:[/bold red] {err_msg}")
+        raise typer.Exit(code=1)
+
+    try:
+        report = run_static_validation(path)
+    except SensorInfraError as exc:
+        if output_format == "json":
+            sys.stdout.write(
+                json.dumps({"status": "infra_error", "message": str(exc)}, indent=2)
+                + "\n"
+            )
+        else:
+            Console(stderr=True).print(f"[bold red]Infra Error:[/bold red] {exc}")
+        raise typer.Exit(code=2)
+
+    if output_format == "json":
+        sys.stdout.write(report.model_dump_json(indent=2) + "\n")
+    else:
+        _render_validation_text(report)
+
+    raise typer.Exit(code=0 if report.status == "passed" else 1)
 
 
 app.add_typer(keys_app, name="keys")

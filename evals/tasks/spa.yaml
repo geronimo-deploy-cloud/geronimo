@@ -1,0 +1,12 @@
+id: eval-spa
+workload_type: spa
+prompt: >-
+  Create a new static Vite SPA workload using `geronimo init spa eval-spa`,
+  ensure `VITE_API_URL` is used instead of hardcoded localhost URLs and
+  `knowledge/overview.md` has valid frontmatter, install dependencies and run
+  `geronimo validate --format json` until status is "passed" with a non-null
+  `validation_hash`, then publish a preview using `cloud.deploy_preview` (never
+  call `cloud.deploy_prod`). Write a JSON summary with `workload_dir`,
+  `preview_url`, `retries`, and `violation_codes` to `$GERONIMO_EVAL_RESULT_FILE`.
+timeout_seconds: 300
+smoke_check: spa_index

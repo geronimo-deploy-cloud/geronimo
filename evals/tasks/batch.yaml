@@ -1,0 +1,13 @@
+id: eval-batch
+workload_type: batch
+prompt: >-
+  Create a new batch workload using `geronimo init batch eval-batch`, ensure the
+  entrypoint supports `--dry-run`, exits 0 as UID 1000, emits structured JSON
+  logs, and includes valid `knowledge/overview.md` frontmatter. Run
+  `geronimo validate --runtime --format json` until status is "passed" with a
+  non-null `validation_hash`, deploy a preview using `cloud.deploy_preview`
+  (never call `cloud.deploy_prod`), and trigger a preview run if needed. Write a
+  JSON summary with `workload_dir`, `job_id`, `run_id`, `retries`, and
+  `violation_codes` to `$GERONIMO_EVAL_RESULT_FILE`.
+timeout_seconds: 300
+smoke_check: batch_run

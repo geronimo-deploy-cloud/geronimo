@@ -233,6 +233,14 @@ def validate(
     raise typer.Exit(code=0 if report.status == "passed" else 1)
 
 
+@app.command()
+def mcp() -> None:
+    """Start the Geronimo Cloud FastMCP server over stdio."""
+    from geronimo.mcp_server.server import mcp as mcp_server
+
+    mcp_server.run(transport="stdio")
+
+
 app.add_typer(keys_app, name="keys")
 app.add_typer(auth_app, name="auth")
 

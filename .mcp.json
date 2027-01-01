@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "geronimo": {
+      "command": "uv",
+      "args": ["run", "geronimo", "mcp"]
+    }
+  }
+}

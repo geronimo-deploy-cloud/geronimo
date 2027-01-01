@@ -654,6 +654,7 @@ name = "geronimo"
 version = "0.6.0"
 source = { editable = "." }
 dependencies = [
+    { name = "fastmcp" },
     { name = "httpx" },
     { name = "jinja2" },
     { name = "pydantic" },
@@ -672,7 +673,6 @@ postgres = [
 dev = [
     { name = "build" },
     { name = "fastapi" },
-    { name = "fastmcp" },
     { name = "httpx" },
     { name = "mypy" },
     { name = "pdoc" },
@@ -683,6 +683,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "asyncpg", marker = "extra == 'postgres'", specifier = ">=0.29.0" },
+    { name = "fastmcp", specifier = ">=2.0.0" },
     { name = "httpx", specifier = ">=0.25.0" },
     { name = "jinja2", specifier = ">=3.1.6" },
     { name = "pydantic", specifier = ">=2.12.5" },
@@ -696,7 +697,6 @@ requires-dist = [
 dev = [
     { name = "build", specifier = ">=1.0.0" },
     { name = "fastapi", specifier = ">=0.128.0" },
-    { name = "fastmcp", specifier = ">=2.0.0" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "mypy", specifier = ">=1.8.0" },
     { name = "pdoc", specifier = ">=15.0.0" },

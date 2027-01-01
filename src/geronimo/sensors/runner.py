@@ -1,4 +1,4 @@
-"""Static validation runner and deterministic validation_hash computation."""
+"""Validation runner (static + optional Docker runtime) and validation_hash."""
 
 from __future__ import annotations
 
@@ -6,13 +6,25 @@ import hashlib
 import os
 from pathlib import Path
 from typing import Literal
+import uuid
 
 from geronimo.contracts import BatchManifest, HttpManifest, McpManifest, SpaManifest
 from geronimo.sensors.base import ValidationReport, Violation
+from geronimo.sensors.batch_probe import probe_batch
 from geronimo.sensors.container import validate_container
+from geronimo.sensors.docker_runtime import (
+    build_ephemeral_image,
+    check_image_size,
+    ensure_docker_available,
+    run_container_context,
+)
+from geronimo.sensors.http_probe import probe_http
 from geronimo.sensors.knowledge import validate_knowledge
 from geronimo.sensors.manifest import validate_manifest
+from geronimo.sensors.mcp_probe import probe_mcp
 from geronimo.sensors.spa_probe import validate_spa
+
+RUNTIME_TIMEOUT_SECONDS = 20.0
 
 EXCLUDED_HASH_DIRS = frozenset(
     {
@@ -57,8 +69,94 @@ def compute_validation_hash(workload_dir: Path) -> str:
     return digest.hexdigest()
 
 
-def run_static_validation(workload_dir: Path) -> ValidationReport:
-    """Run all applicable static sensors against ``workload_dir``."""
+def _run_runtime_probe(
+    root: Path,
+    manifest: HttpManifest | McpManifest | BatchManifest,
+) -> tuple[list[Violation], int]:
+    """Build an ephemeral Docker image and execute the workload's runtime probe."""
+    ensure_docker_available()
+
+    tag = f"geronimo-validate-{manifest.name}:{uuid.uuid4().hex[:12]}"
+    try:
+        size_bytes = build_ephemeral_image(root, manifest.dockerfile, tag)
+    except RuntimeError as exc:
+        return (
+            [
+                Violation(
+                    code="CONTAINER_BUILD_FAILED",
+                    severity="error",
+                    file=manifest.dockerfile,
+                    line=None,
+                    message=str(exc),
+                    remediation=(
+                        f"Fix the Docker build error and verify "
+                        f"`docker build -f {manifest.dockerfile} .` succeeds locally."
+                    ),
+                    example=f"docker build -f {manifest.dockerfile} -t {manifest.name}:local .",
+                )
+            ],
+            0,
+        )
+
+    violations: list[Violation] = []
+    passed = 0
+
+    size_violations = check_image_size(size_bytes, manifest.dockerfile)
+    if size_violations:
+        violations.extend(size_violations)
+    else:
+        passed += 1
+
+    try:
+        if isinstance(manifest, HttpManifest):
+            with run_container_context(tag, manifest.port, manifest.env) as base_url:
+                r_violations, r_passed = probe_http(
+                    base_url,
+                    manifest,
+                    timeout_seconds=RUNTIME_TIMEOUT_SECONDS,
+                )
+        elif isinstance(manifest, McpManifest):
+            with run_container_context(tag, manifest.port, manifest.env) as base_url:
+                r_violations, r_passed = probe_mcp(
+                    base_url,
+                    manifest,
+                    timeout_seconds=RUNTIME_TIMEOUT_SECONDS,
+                )
+        else:
+            r_violations, r_passed = probe_batch(
+                root,
+                tag,
+                manifest,
+                timeout_seconds=RUNTIME_TIMEOUT_SECONDS,
+            )
+    except RuntimeError as exc:
+        violations.append(
+            Violation(
+                code="CONTAINER_RUN_FAILED",
+                severity="error",
+                file=manifest.dockerfile,
+                line=None,
+                message=str(exc),
+                remediation=(
+                    "Ensure the container starts cleanly as UID/GID 1000:1000 "
+                    "and does not exit immediately on boot."
+                ),
+                example=f"docker run --rm --user 1000:1000 {tag}",
+            )
+        )
+        return violations, passed
+
+    violations.extend(r_violations)
+    passed += r_passed
+    return violations, passed
+
+
+def run_validation(
+    workload_dir: Path,
+    *,
+    runtime: bool = False,
+) -> ValidationReport:
+    """Run static sensors and optional Docker runtime probes against ``workload_dir``."""
     root = Path(workload_dir)
     manifest, manifest_violations, passed, workload_name, workload_type = (
         validate_manifest(root)
@@ -84,6 +182,17 @@ def run_static_validation(workload_dir: Path) -> ValidationReport:
             passed += k_passed
 
     error_count = sum(1 for v in violations if v.severity == "error")
+    if (
+        runtime
+        and error_count == 0
+        and manifest is not None
+        and isinstance(manifest, (HttpManifest, McpManifest, BatchManifest))
+    ):
+        r_violations, r_passed = _run_runtime_probe(root, manifest)
+        violations.extend(r_violations)
+        passed += r_passed
+        error_count = sum(1 for v in violations if v.severity == "error")
+
     status: Literal["passed", "failed"] = "passed" if error_count == 0 else "failed"
     validation_hash = compute_validation_hash(root) if error_count == 0 else None
 
@@ -96,3 +205,8 @@ def run_static_validation(workload_dir: Path) -> ValidationReport:
         failed=error_count,
         violations=violations,
     )
+
+
+def run_static_validation(workload_dir: Path) -> ValidationReport:
+    """Run all applicable static sensors against ``workload_dir``."""
+    return run_validation(workload_dir, runtime=False)

@@ -7,6 +7,35 @@ description: Scaffold, validate, deploy, trigger, and inspect a scheduled contai
 
 Use this skill to build and operate a `batch` workload executed via Flyte `/v1/batch-jobs`.
 
+## Default vs. Opt-In `flytekit`
+
+GDC `/v1/batch-jobs` supports two modes (`geronimo-deploy-cloud#136`, PR `#137`):
+
+- **Default: `mode="container"` (plain containerized Python CLI)** — auto-inferred when `command` or `config["entrypoint"]` is provided (`string`, `list[str]`, or `{command, args}`). GDC wraps your container in a Flyte `ContainerTask` (`workflow_name` auto-derived as `geronimo.container.<slug>`), preserves your `Dockerfile` (non-root UID `1000:1000`, immutable base image), or generates a `uv`-based fallback — zero `flytekit` required.
+- **Opt-in: `mode="flytekit"` (native `@task`/`@workflow`)** — uses `pyflyte register --copy none` and renders `Dockerfile.batch` (`flytekit>=1.16.0,<1.17.0`).
+
+**Why not default to `flytekit`:**
+- **Dependency & image bloat:** `flytekit==1.16.32` pulls **102 packages** (`adlfs`, `s3fs`, `gcsfs`, `aiobotocore`, `azure-*`, `docker`, gRPC, `protobuf==7.37.1`), risking dependency conflicts and pushing images toward the `2048 MB` cap.
+- **DSL coupling & sharp edges:** Requires Flyte-specific abstractions (`@task`/`@workflow`, `StructuredDataset`, `FlyteFile`, `NamedTuple`, `LaunchPlan`) and can fail under dynamic `importlib` loading without `sys.modules` registration (`extract_task_module`).
+- **Portability & validation speed:** A plain CLI runs identically under `docker run`, `geronimo validate --runtime`, and any orchestrator.
+
+**Container mode caveats:**
+- `ContainerTask` registers with `inputs={}` and `outputs={}` — `POST /v1/batch-jobs/{id}/runs` does not accept typed Flyte workflow inputs in `"container"` mode.
+- Custom `config.env` vars are **not** automatically injected into `ContainerTask` pods today; provide non-secret defaults in the `Dockerfile` or mount secrets/config via Flyte PodTemplate.
+- `resources` (`cpu`, `memory`, `gpu`, `ephemeral_storage`) are applied identically to `requests` and `limits` (Guaranteed QoS).
+
+**When to opt in to `flytekit`:**
+Pass `mode: "flytekit"`, `workflow_name`, and `workflow_module` when the job genuinely benefits from:
+- Parameterized multi-stage fan-out/fan-in DAGs with independent per-task compute/GPU sizing
+- Task-level caching/memoization across reruns
+- Typed `StructuredDataset` (Parquet) / `FlyteFile` artifact lineage or `launch_backfill`
+
+**Opt-in `flytekit` requirements (must match GDC):**
+- Pin `flytekit>=1.16.0,<1.17.0` (verified `1.16.32` against `flyteorg/flyte-binary` `v1.16.8`) in the workload dependencies (GDC renders `Dockerfile.batch` automatically for `mode="flytekit"`).
+- Place `@task`/`@workflow` definitions in a `.py` file or package under repo root or `src/` referenced by `workflow_module` (registered with `--copy none`, 120s timeout).
+- Use immutable version/image tags (never `:latest`) and 5-field UTC cron schedules.
+- Keep a `--dry-run` CLI entrypoint so `geronimo validate --runtime` still passes locally.
+
 ## Checklist
 
 1. **Scaffold the workload:**
@@ -50,7 +79,8 @@ Use this skill to build and operate a `batch` workload executed via Flyte `/v1/b
    - Confirm readiness with `cloud.get_status(workload_id=<id>)`.
 
 9. **Trigger and monitor a run (Flyte `/v1/batch-jobs`):**
-   - Call `cloud.trigger_batch(job_id=<job_id>, parameters=<dict_or_none>)` (`POST /v1/batch-jobs/{job_id}/runs`).
+   - For default `mode="container"` jobs, GDC wraps `entrypoint` (`command`/`args`), `schedule`, `timeout_seconds`, and `resources` in a Flyte `ContainerTask` (`inputs={}`, `outputs={}`). For opt-in `mode="flytekit"` DAGs, GDC runs `pyflyte register --copy none` and registers a Flyte `LaunchPlan`.
+   - Call `cloud.trigger_batch(job_id=<job_id>, parameters=<dict_or_none>)` (`POST /v1/batch-jobs/{job_id}/runs`). Note: omit `parameters` in `mode="container"`.
    - If the response returns HTTP `202` (`approval_required: true`), pause for human approval and re-invoke with `approval_id=<approval_id>`.
    - Inspect execution results with `cloud.get_job_run(job_id=<job_id>, run_id=<run_id>)` (`GET /v1/batch-jobs/{job_id}/runs/{run_id}/summary`) and bounded errors via `cloud.tail_logs(workload_id=<id>, level="ERROR")`.
    - When ready for scheduled production runs, promote via HITL `cloud.deploy_prod(workload_id=<id>)`.

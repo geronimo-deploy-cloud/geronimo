@@ -9,7 +9,7 @@ Geronimo scaffolds and validates four workload types using `geronimo.yaml` (`sch
 | Type | Runtime / Output | Default Entry | Key Manifest Fields |
 | --- | --- | --- | --- |
 | `http` | FastAPI container (`port: 8080`, UID `1000`) | `GET /healthz`, `POST /predict` | `port`, `health_path`, `predict_path`, `dockerfile`, `resources` |
-| `batch` | Python container (UID `1000`, Flyte `/v1/batch-jobs`) | `entrypoint` + `--dry-run` | `entrypoint`, `schedule`, `timeout_seconds`, `dockerfile`, `resources` |
+| `batch` | Python container (UID `1000`, Flyte `/v1/batch-jobs`; opt-in `flytekit>=1.16,<1.17`) | `entrypoint` + `--dry-run` | `entrypoint`, `schedule`, `timeout_seconds`, `dockerfile`, `resources` |
 | `mcp` | FastMCP Streamable HTTP (`port: 8080`, UID `1000`) | `GET /healthz`, `POST /mcp` | `port`, `health_path`, `mcp_path`, `transport`, `dockerfile`, `resources` |
 | `spa` | Static Vite bundle on Cloudflare R2 (`dist/`) | `dist/index.html` | `build_command`, `build_dir`, `api_url_env_var` (`VITE_API_URL`) |
 

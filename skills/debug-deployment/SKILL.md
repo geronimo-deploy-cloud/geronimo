@@ -19,8 +19,10 @@ Use this skill whenever a preview or production workload is unhealthy, failing v
 3. **Tail bounded error logs:**
    Call `cloud.tail_logs(workload_id=<id>, lines=100, level="ERROR")` (clamped to `1`–`100` lines and `16 KiB` UTF-8). Narrow with `since_seconds` if investigating a recent deploy.
 
-4. **Inspect batch job runs (if `type: batch`):**
-   Call `cloud.get_job_run(job_id=<job_id>, run_id=<run_id>)` for the bounded execution summary (`GET /v1/batch-jobs/{job_id}/runs/{run_id}/summary`).
+4. **Inspect batch job runs (if `type: batch`, Flyte `/v1/batch-jobs`):**
+   Call `cloud.get_job_run(job_id=<job_id>, run_id=<run_id>)` for the bounded execution summary (`GET /v1/batch-jobs/{job_id}/runs/{run_id}/summary` — Flyte run status, exit code, duration, artifact URI, and truncated stderr).
+   - **Default `mode="container"` (`geronimo-deploy-cloud#136`):** `ContainerTask` has `inputs={}`/`outputs={}` and does not auto-inject custom `config.env` vars; pass flags via `entrypoint`/`args` and supply env via Dockerfile or Flyte PodTemplate/secrets.
+   - **Opt-in `mode="flytekit"`:** ensure the workload pins `flytekit>=1.16.0,<1.17.0`, places `@task`/`@workflow` under repo root or `src/` (note GDC forces `Dockerfile.batch`), and avoids dynamic `importlib` loading without `sys.modules` registration.
 
 5. **Consult OKF knowledge docs:**
    - Call `cloud.list_knowledge(workload_id=<id>, limit=20)` (supports optional `doc_type` and `tag` filters; clamped to `1`–`50`).

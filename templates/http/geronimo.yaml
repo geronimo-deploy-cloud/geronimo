@@ -1,0 +1,13 @@
+schema_version: "2"
+type: http
+name: {{name}}
+description: HTTP inference service for {{name}}
+port: 8080
+health_path: /healthz
+predict_path: /predict
+dockerfile: Dockerfile
+resources:
+  cpu: 500m
+  memory: 1Gi
+  min_replicas: 1
+  max_replicas: 3

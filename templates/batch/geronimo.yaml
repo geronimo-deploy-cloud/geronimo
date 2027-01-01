@@ -1,0 +1,13 @@
+schema_version: "2"
+type: batch
+name: {{name}}
+description: Batch job for {{name}}
+entrypoint: python -m src.job
+schedule: "0 2 * * *"
+timeout_seconds: 3600
+dockerfile: Dockerfile
+resources:
+  cpu: 500m
+  memory: 1Gi
+  min_replicas: 1
+  max_replicas: 1

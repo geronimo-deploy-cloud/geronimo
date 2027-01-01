@@ -1,0 +1,14 @@
+schema_version: "2"
+type: mcp
+name: {{name}}
+description: MCP server for {{name}}
+port: 8080
+health_path: /healthz
+mcp_path: /mcp
+transport: streamable-http
+dockerfile: Dockerfile
+resources:
+  cpu: 500m
+  memory: 1Gi
+  min_replicas: 1
+  max_replicas: 3

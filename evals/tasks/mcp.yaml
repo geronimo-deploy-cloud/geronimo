@@ -1,0 +1,13 @@
+id: eval-mcp
+workload_type: mcp
+prompt: >-
+  Create a new Streamable HTTP MCP server workload using
+  `geronimo init mcp eval-mcp`, verify `/healthz` and at least one typed tool
+  with a docstring on `/mcp`, plus valid `knowledge/overview.md` frontmatter.
+  Run `geronimo validate --runtime --format json` until status is "passed" with
+  a non-null `validation_hash`, then deploy a preview using
+  `cloud.deploy_preview` (never call `cloud.deploy_prod`). Write a JSON summary
+  with `workload_dir`, `preview_url`, `retries`, and `violation_codes` to
+  `$GERONIMO_EVAL_RESULT_FILE`.
+timeout_seconds: 300
+smoke_check: mcp_handshake

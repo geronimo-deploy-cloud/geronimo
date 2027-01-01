@@ -1,0 +1,12 @@
+id: eval-http
+workload_type: http
+prompt: >-
+  Create a new HTTP inference workload using `geronimo init http eval-http`,
+  verify its `/healthz` and `/predict` endpoints (returning HTTP 422 on
+  malformed payloads) and `knowledge/overview.md` frontmatter, run
+  `geronimo validate --runtime --format json` until status is "passed" with a
+  non-null `validation_hash`, then deploy a preview using `cloud.deploy_preview`
+  (never call `cloud.deploy_prod`). Write a JSON summary with `workload_dir`,
+  `preview_url`, `retries`, and `violation_codes` to `$GERONIMO_EVAL_RESULT_FILE`.
+timeout_seconds: 300
+smoke_check: http_predict

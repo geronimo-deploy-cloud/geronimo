@@ -1,0 +1,401 @@
+{
+  "$defs": {
+    "BatchManifest": {
+      "additionalProperties": false,
+      "description": "Batch job workload manifest.",
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "dockerfile": {
+          "default": "Dockerfile",
+          "title": "Dockerfile",
+          "type": "string"
+        },
+        "entrypoint": {
+          "title": "Entrypoint",
+          "type": "string"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Env",
+          "type": "object"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9-]{0,61}[a-z0-9]$",
+          "title": "Name",
+          "type": "string"
+        },
+        "resources": {
+          "$ref": "#/$defs/ResourceSpec"
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Schedule"
+        },
+        "schema_version": {
+          "const": "2",
+          "default": "2",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "secrets": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Secrets",
+          "type": "array"
+        },
+        "timeout_seconds": {
+          "default": 3600,
+          "maximum": 86400,
+          "minimum": 60,
+          "title": "Timeout Seconds",
+          "type": "integer"
+        },
+        "type": {
+          "const": "batch",
+          "default": "batch",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "entrypoint"
+      ],
+      "title": "BatchManifest",
+      "type": "object"
+    },
+    "HttpManifest": {
+      "additionalProperties": false,
+      "description": "HTTP service workload manifest.",
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "dockerfile": {
+          "default": "Dockerfile",
+          "title": "Dockerfile",
+          "type": "string"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Env",
+          "type": "object"
+        },
+        "health_path": {
+          "default": "/healthz",
+          "title": "Health Path",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9-]{0,61}[a-z0-9]$",
+          "title": "Name",
+          "type": "string"
+        },
+        "port": {
+          "default": 8080,
+          "maximum": 65535,
+          "minimum": 1,
+          "title": "Port",
+          "type": "integer"
+        },
+        "predict_path": {
+          "default": "/predict",
+          "title": "Predict Path",
+          "type": "string"
+        },
+        "resources": {
+          "$ref": "#/$defs/ResourceSpec"
+        },
+        "schema_version": {
+          "const": "2",
+          "default": "2",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "secrets": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Secrets",
+          "type": "array"
+        },
+        "type": {
+          "const": "http",
+          "default": "http",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "HttpManifest",
+      "type": "object"
+    },
+    "McpManifest": {
+      "additionalProperties": false,
+      "description": "MCP server workload manifest.",
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "dockerfile": {
+          "default": "Dockerfile",
+          "title": "Dockerfile",
+          "type": "string"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Env",
+          "type": "object"
+        },
+        "health_path": {
+          "default": "/healthz",
+          "title": "Health Path",
+          "type": "string"
+        },
+        "mcp_path": {
+          "default": "/mcp",
+          "title": "Mcp Path",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9-]{0,61}[a-z0-9]$",
+          "title": "Name",
+          "type": "string"
+        },
+        "port": {
+          "default": 8080,
+          "maximum": 65535,
+          "minimum": 1,
+          "title": "Port",
+          "type": "integer"
+        },
+        "resources": {
+          "$ref": "#/$defs/ResourceSpec"
+        },
+        "schema_version": {
+          "const": "2",
+          "default": "2",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "secrets": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Secrets",
+          "type": "array"
+        },
+        "transport": {
+          "default": "streamable-http",
+          "enum": [
+            "streamable-http",
+            "sse"
+          ],
+          "title": "Transport",
+          "type": "string"
+        },
+        "type": {
+          "const": "mcp",
+          "default": "mcp",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "McpManifest",
+      "type": "object"
+    },
+    "ResourceSpec": {
+      "additionalProperties": false,
+      "description": "Compute and scaling resource specification for containerized workloads.",
+      "properties": {
+        "cpu": {
+          "default": "500m",
+          "title": "Cpu",
+          "type": "string"
+        },
+        "gpu": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gpu"
+        },
+        "max_replicas": {
+          "default": 3,
+          "maximum": 3,
+          "minimum": 1,
+          "title": "Max Replicas",
+          "type": "integer"
+        },
+        "memory": {
+          "default": "1Gi",
+          "title": "Memory",
+          "type": "string"
+        },
+        "min_replicas": {
+          "default": 1,
+          "maximum": 3,
+          "minimum": 1,
+          "title": "Min Replicas",
+          "type": "integer"
+        }
+      },
+      "title": "ResourceSpec",
+      "type": "object"
+    },
+    "SpaManifest": {
+      "additionalProperties": false,
+      "description": "Static single-page application workload manifest.",
+      "properties": {
+        "api_url_env_var": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Api Url Env Var"
+        },
+        "build_command": {
+          "default": "npm run build",
+          "title": "Build Command",
+          "type": "string"
+        },
+        "build_dir": {
+          "default": "dist",
+          "title": "Build Dir",
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Env",
+          "type": "object"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9-]{0,61}[a-z0-9]$",
+          "title": "Name",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "2",
+          "default": "2",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "secrets": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Secrets",
+          "type": "array"
+        },
+        "type": {
+          "const": "spa",
+          "default": "spa",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "SpaManifest",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "discriminator": {
+    "mapping": {
+      "batch": "#/$defs/BatchManifest",
+      "http": "#/$defs/HttpManifest",
+      "mcp": "#/$defs/McpManifest",
+      "spa": "#/$defs/SpaManifest"
+    },
+    "propertyName": "type"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/HttpManifest"
+    },
+    {
+      "$ref": "#/$defs/McpManifest"
+    },
+    {
+      "$ref": "#/$defs/BatchManifest"
+    },
+    {
+      "$ref": "#/$defs/SpaManifest"
+    }
+  ]
+}

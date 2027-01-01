@@ -18,7 +18,7 @@ from geronimo.cli.keys_cmd import keys_app
 from geronimo.cli.runner import run_build_dry_run, run_dev
 from geronimo.cli.scaffold import WorkloadType, scaffold_workload
 from geronimo.contracts import ManifestValidationError
-from geronimo.sensors import SensorInfraError, ValidationReport, run_static_validation
+from geronimo.sensors import SensorInfraError, ValidationReport, run_validation
 
 # Create the main Typer app
 app = typer.Typer(
@@ -201,15 +201,20 @@ def validate(
         "-f",
         help="Output format: json or text.",
     ),
+    runtime: bool = typer.Option(
+        False,
+        "--runtime/--no-runtime",
+        help="Run Docker runtime contract probes after static checks pass.",
+    ),
 ) -> None:
-    """Run static validation sensors against a workload directory."""
+    """Run static validation sensors (and optional runtime probes) against a workload."""
     if output_format not in ("json", "text"):
         err_msg = f"Unsupported format '{output_format}'. Expected 'json' or 'text'."
         Console(stderr=True).print(f"[bold red]Error:[/bold red] {err_msg}")
         raise typer.Exit(code=1)
 
     try:
-        report = run_static_validation(path)
+        report = run_validation(path, runtime=runtime)
     except SensorInfraError as exc:
         if output_format == "json":
             sys.stdout.write(

@@ -449,35 +449,22 @@ class TestDeployPreviewRouting:
         with zipfile.ZipFile(io.BytesIO(captured["zip"])) as zf:
             assert set(zf.namelist()) == {"index.html", "app.js"}
 
-    @pytest.mark.parametrize(
-        "workload_type,extra_yaml",
-        [
-            ("http", ""),
-            ("mcp", ""),
-            ("batch", "entrypoint: python -m src.job\n"),
-        ],
-    )
+    @pytest.mark.parametrize("workload_type", ["http", "mcp"])
     def test_container_workloads_route_to_deploy_preview(
-        self, tmp_path: Path, workload_type: str, extra_yaml: str
+        self, tmp_path: Path, workload_type: str
     ) -> None:
         (tmp_path / "geronimo.yaml").write_text(
-            f'schema_version: "2"\ntype: {workload_type}\nname: my-svc\n{extra_yaml}',
+            f'schema_version: "2"\ntype: {workload_type}\nname: my-svc\n',
             encoding="utf-8",
         )
-        (tmp_path / "src").mkdir()
-        (tmp_path / "src" / "main.py").write_text("print('hi')\n", encoding="utf-8")
-        (tmp_path / ".env").write_text("SECRET=1\n", encoding="utf-8")
-        (tmp_path / ".venv").mkdir()
-        (tmp_path / ".venv" / "ignored.py").write_text("x\n", encoding="utf-8")
 
         captured: dict = {}
 
         def handler(request: httpx.Request) -> httpx.Response:
             captured["method"] = request.method
             captured["path"] = request.url.path
-            captured["fields"], captured["zip"] = _parse_multipart_part_filename_and_bytes(
-                request.content
-            )
+            captured["content_type"] = request.headers.get("content-type", "")
+            captured["json"] = json.loads(request.content)
             return httpx.Response(200, json={"id": "wl-42", "revision": 2})
 
         server = _make_server(handler)
@@ -487,23 +474,141 @@ class TestDeployPreviewRouting:
             {
                 "path": str(tmp_path),
                 "workload_id": "wl-42",
-                "validation_hash": "sha256:def456",
+                "validation_hash": "  sha256:def456  ",
+                "image": "ghcr.io/org/my-svc:1.0.0",
             },
         )
         assert res["revision"] == 2
         assert captured["method"] == "POST"
         assert captured["path"] == "/v1/workloads/wl-42/deploy-preview"
-        assert captured["fields"] == {"validation_hash": "sha256:def456"}
-        with zipfile.ZipFile(io.BytesIO(captured["zip"])) as zf:
+        assert captured["content_type"].startswith("application/json")
+        assert captured["json"] == {
+            "validation_hash": "sha256:def456",
+            "image": "ghcr.io/org/my-svc:1.0.0",
+        }
+
+    def test_batch_routes_to_upload_artifact_source_and_create_batch_job(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "geronimo.yaml").write_text(
+            'schema_version: "2"\n'
+            "type: batch\n"
+            "name: my-job\n"
+            'entrypoint: "python -m src.job --mode fast"\n'
+            "resources:\n"
+            '  cpu: "1000m"\n'
+            '  memory: "2Gi"\n',
+            encoding="utf-8",
+        )
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "job.py").write_text("print('job')\n", encoding="utf-8")
+        (tmp_path / ".env").write_text("SECRET=1\n", encoding="utf-8")
+        (tmp_path / ".venv").mkdir()
+        (tmp_path / ".venv" / "ignored.py").write_text("x\n", encoding="utf-8")
+
+        requests: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            if request.url.path == "/v1/artifacts/upload-url":
+                return httpx.Response(
+                    200,
+                    json={
+                        "upload_url": "https://storage.geronimo.test/upload/my-job.zip",
+                        "storage_uri": "gs://bucket/my-job/0.3.0/__source__.zip",
+                    },
+                )
+            if str(request.url) == "https://storage.geronimo.test/upload/my-job.zip":
+                return httpx.Response(200)
+            if request.url.path == "/v1/batch-jobs":
+                return httpx.Response(201, json={"id": "job-99", "mode": "container"})
+            raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+
+        server = _make_server(handler)
+        res = _call_tool(
+            server,
+            "cloud.deploy_preview",
+            {
+                "path": str(tmp_path),
+                "validation_hash": "sha256:batch123",
+                "version": "0.3.0",
+            },
+        )
+        assert res == {"id": "job-99", "mode": "container"}
+        assert len(requests) == 3
+
+        upload_url_req, put_req, create_req = requests
+        assert upload_url_req.method == "POST"
+        assert upload_url_req.url.path == "/v1/artifacts/upload-url"
+        assert dict(upload_url_req.url.params) == {
+            "project_name": "my-job",
+            "version": "0.3.0",
+            "name": "__source__.zip",
+        }
+
+        assert put_req.method == "PUT"
+        assert str(put_req.url) == "https://storage.geronimo.test/upload/my-job.zip"
+        assert put_req.headers["content-type"] == "application/zip"
+        assert "x-api-key" not in put_req.headers
+        with zipfile.ZipFile(io.BytesIO(put_req.content)) as zf:
             names = set(zf.namelist())
         assert "geronimo.yaml" in names
-        assert "src/main.py" in names
+        assert "src/job.py" in names
         assert ".env" not in names
         assert not any(n.startswith(".venv/") for n in names)
 
-    def test_container_deploy_preview_requires_workload_id(self, tmp_path: Path) -> None:
+        assert create_req.method == "POST"
+        assert create_req.url.path == "/v1/batch-jobs"
+        assert create_req.headers["content-type"].startswith("application/json")
+        assert json.loads(create_req.content) == {
+            "project_name": "my-job",
+            "version": "0.3.0",
+            "source_uri": "gs://bucket/my-job/0.3.0/__source__.zip",
+            "command": ["python", "-m", "src.job", "--mode", "fast"],
+            "config": {
+                "entrypoint": "python -m src.job --mode fast",
+                "resources": {
+                    "cpu": "1000m",
+                    "memory": "2Gi",
+                    "min_replicas": 1,
+                    "max_replicas": 3,
+                },
+            },
+        }
+
+    def test_batch_deploy_preview_missing_storage_uri(self, tmp_path: Path) -> None:
         (tmp_path / "geronimo.yaml").write_text(
-            'schema_version: "2"\ntype: http\nname: my-svc\n', encoding="utf-8"
+            'schema_version: "2"\n'
+            "type: batch\n"
+            "name: my-job\n"
+            "entrypoint: python -m src.job\n",
+            encoding="utf-8",
+        )
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/v1/artifacts/upload-url":
+                return httpx.Response(
+                    200,
+                    json={"upload_url": "https://storage.geronimo.test/upload/my-job.zip"},
+                )
+            return httpx.Response(200)
+
+        server = _make_server(handler)
+        res = _call_tool(
+            server,
+            "cloud.deploy_preview",
+            {"path": str(tmp_path), "validation_hash": "sha256:ok"},
+        )
+        assert res["error"] == "validation_error"
+        assert res["status_code"] == 422
+        assert "storage_uri" in res["detail"]
+
+    @pytest.mark.parametrize("workload_type", ["http", "mcp"])
+    def test_container_deploy_preview_requires_workload_id(
+        self, tmp_path: Path, workload_type: str
+    ) -> None:
+        (tmp_path / "geronimo.yaml").write_text(
+            f'schema_version: "2"\ntype: {workload_type}\nname: my-svc\n', encoding="utf-8"
         )
         server = _make_server(lambda r: httpx.Response(200, json={}))
         res = _call_tool(
@@ -684,3 +789,279 @@ class TestHitlGatedMutationsAndErrors:
         assert res["status_code"] == status_code
         assert res["detail"] == detail
         assert isinstance(res["remediation"], str) and res["remediation"]
+
+
+class TestGeronimoCloudClientContracts:
+    def _make_client(self, handler) -> GeronimoCloudClient:
+        return GeronimoCloudClient(
+            api_url="https://api.geronimo.test/v1",
+            token="gdc_test_key",
+            transport=httpx.MockTransport(handler),
+        )
+
+    def test_deploy_project_sends_project_name_and_optional_validation_hash(
+        self, tmp_path: Path
+    ) -> None:
+        zip_path = tmp_path / "app.zip"
+        zip_path.write_bytes(b"PK\x03\x04fakezip")
+
+        seen_payloads: list[dict] = []
+        seen_paths: list[tuple[str, str]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen_paths.append((request.method, request.url.path))
+            if request.url.path == "/v1/deployments":
+                assert request.headers["content-type"].startswith("application/json")
+                seen_payloads.append(json.loads(request.content))
+                return httpx.Response(
+                    201,
+                    json={
+                        "id": "dep-1",
+                        "upload_url": "https://storage.geronimo.test/dep-1.zip",
+                    },
+                )
+            if str(request.url) == "https://storage.geronimo.test/dep-1.zip":
+                assert request.content == b"PK\x03\x04fakezip"
+                assert "x-api-key" not in request.headers
+                return httpx.Response(200)
+            if request.url.path == "/v1/deployments/dep-1/start":
+                return httpx.Response(200, json={"id": "dep-1", "status": "building"})
+            raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+
+        client = self._make_client(handler)
+
+        res1 = client.deploy_project(
+            project_name="pricing-api",
+            config={"port": 8080},
+            zip_path=zip_path,
+        )
+        assert res1 == {"id": "dep-1", "status": "building"}
+
+        res2 = client.deploy_project(
+            project_name="pricing-api",
+            config={"port": 8080},
+            zip_path=zip_path,
+            version="1.2.0",
+            artifact_uris={"model": "gs://bucket/model.pkl"},
+            validation_hash="  sha256:xyz  ",
+        )
+        assert res2 == {"id": "dep-1", "status": "building"}
+
+        assert seen_payloads == [
+            {
+                "project_name": "pricing-api",
+                "config": {"port": 8080},
+            },
+            {
+                "project_name": "pricing-api",
+                "config": {"port": 8080},
+                "version": "1.2.0",
+                "artifact_uris": {"model": "gs://bucket/model.pkl"},
+                "validation_hash": "sha256:xyz",
+            },
+        ]
+        assert all("project" not in p for p in seen_payloads)
+        assert seen_paths == [
+            ("POST", "/v1/deployments"),
+            ("PUT", "/dep-1.zip"),
+            ("POST", "/v1/deployments/dep-1/start"),
+            ("POST", "/v1/deployments"),
+            ("PUT", "/dep-1.zip"),
+            ("POST", "/v1/deployments/dep-1/start"),
+        ]
+
+    def test_deploy_preview_json_contract_and_optional_fields(self) -> None:
+        seen_requests: list[tuple[str, str, str, dict]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen_requests.append(
+                (
+                    request.method,
+                    request.url.path,
+                    request.headers.get("content-type", ""),
+                    json.loads(request.content),
+                )
+            )
+            return httpx.Response(200, json={"id": "wl-1", "revision": 5})
+
+        client = self._make_client(handler)
+        client.deploy_preview("wl-1", "  sha256:min  ")
+        client.deploy_preview("wl-1", "sha256:blank-img", image="   ")
+        client.deploy_preview(
+            "wl-1",
+            "sha256:full",
+            image="  ghcr.io/org/app:1.0  ",
+            config={"port": 8080},
+        )
+
+        assert seen_requests == [
+            (
+                "POST",
+                "/v1/workloads/wl-1/deploy-preview",
+                "application/json",
+                {"validation_hash": "sha256:min"},
+            ),
+            (
+                "POST",
+                "/v1/workloads/wl-1/deploy-preview",
+                "application/json",
+                {"validation_hash": "sha256:blank-img"},
+            ),
+            (
+                "POST",
+                "/v1/workloads/wl-1/deploy-preview",
+                "application/json",
+                {
+                    "validation_hash": "sha256:full",
+                    "image": "ghcr.io/org/app:1.0",
+                    "config": {"port": 8080},
+                },
+            ),
+        ]
+
+        with pytest.raises(ValueError, match="validation_hash"):
+            client.deploy_preview("wl-1", "   ")
+
+    def test_upload_artifact_source(self, tmp_path: Path) -> None:
+        zip_path = tmp_path / "src.zip"
+        payload_bytes = b"PK\x03\x04source-bundle"
+        zip_path.write_bytes(payload_bytes)
+
+        requests: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            if request.url.path == "/v1/artifacts/upload-url":
+                return httpx.Response(
+                    200,
+                    json={
+                        "upload_url": "https://storage.geronimo.test/signed/source.zip",
+                        "storage_uri": "gs://bucket/my-proj/0.1.0/__source__.zip",
+                    },
+                )
+            if str(request.url) == "https://storage.geronimo.test/signed/source.zip":
+                return httpx.Response(200)
+            raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+
+        client = self._make_client(handler)
+        meta = client.upload_artifact_source(
+            project_name="my-proj",
+            version="0.1.0",
+            zip_path=zip_path,
+        )
+
+        assert meta["storage_uri"] == "gs://bucket/my-proj/0.1.0/__source__.zip"
+        assert len(requests) == 2
+
+        req_url, req_put = requests
+        assert req_url.method == "POST"
+        assert req_url.url.path == "/v1/artifacts/upload-url"
+        assert dict(req_url.url.params) == {
+            "project_name": "my-proj",
+            "version": "0.1.0",
+            "name": "__source__.zip",
+        }
+        assert req_put.method == "PUT"
+        assert req_put.headers["content-type"] == "application/zip"
+        assert "x-api-key" not in req_put.headers
+        assert req_put.content == payload_bytes
+
+    def test_create_batch_job(self) -> None:
+        seen: list[tuple[str, str, str, dict]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(
+                (
+                    request.method,
+                    request.url.path,
+                    request.headers.get("content-type", ""),
+                    json.loads(request.content),
+                )
+            )
+            return httpx.Response(201, json={"id": "job-1", "mode": "container"})
+
+        client = self._make_client(handler)
+        res1 = client.create_batch_job(
+            project_name="etl-job",
+            version="0.1.0",
+            source_uri="gs://bucket/etl/0.1.0/__source__.zip",
+            command=["python", "-m", "src.job"],
+        )
+        res2 = client.create_batch_job(
+            project_name="etl-job",
+            version="0.2.0",
+            source_uri="gs://bucket/etl/0.2.0/__source__.zip",
+            command=["python", "-m", "src.job"],
+            args=["--dry-run"],
+            config={"entrypoint": "python -m src.job", "resources": {"cpu": "500m"}},
+        )
+
+        assert res1 == {"id": "job-1", "mode": "container"}
+        assert res2 == {"id": "job-1", "mode": "container"}
+        assert seen == [
+            (
+                "POST",
+                "/v1/batch-jobs",
+                "application/json",
+                {
+                    "project_name": "etl-job",
+                    "version": "0.1.0",
+                    "source_uri": "gs://bucket/etl/0.1.0/__source__.zip",
+                    "command": ["python", "-m", "src.job"],
+                },
+            ),
+            (
+                "POST",
+                "/v1/batch-jobs",
+                "application/json",
+                {
+                    "project_name": "etl-job",
+                    "version": "0.2.0",
+                    "source_uri": "gs://bucket/etl/0.2.0/__source__.zip",
+                    "command": ["python", "-m", "src.job"],
+                    "args": ["--dry-run"],
+                    "config": {
+                        "entrypoint": "python -m src.job",
+                        "resources": {"cpu": "500m"},
+                    },
+                },
+            ),
+        ]
+
+    def test_delete_spa(self) -> None:
+        seen: list[tuple[str, str]] = []
+        statuses = iter([204, 200])
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append((request.method, request.url.path))
+            status = next(statuses)
+            if status == 204:
+                return httpx.Response(204)
+            return httpx.Response(200, json={"deleted": True})
+
+        client = self._make_client(handler)
+        assert client.delete_spa("spa-1") == {}
+        assert client.delete_spa("spa-2") == {"deleted": True}
+        assert seen == [
+            ("DELETE", "/v1/workloads/spa/spa-1"),
+            ("DELETE", "/v1/workloads/spa/spa-2"),
+        ]
+
+    def test_delete_batch_job(self) -> None:
+        seen: list[tuple[str, str]] = []
+        statuses = iter([204, 200])
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append((request.method, request.url.path))
+            status = next(statuses)
+            if status == 204:
+                return httpx.Response(204)
+            return httpx.Response(200, json={"deleted": True})
+
+        client = self._make_client(handler)
+        assert client.delete_batch_job("job-1") == {}
+        assert client.delete_batch_job("job-2") == {"deleted": True}
+        assert seen == [
+            ("DELETE", "/v1/batch-jobs/job-1"),
+            ("DELETE", "/v1/batch-jobs/job-2"),
+        ]

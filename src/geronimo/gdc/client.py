@@ -9,7 +9,7 @@ from typing import Any, Dict, Generator, Literal, Optional, cast
 import httpx
 
 from geronimo import __version__
-from geronimo.gdc.http_utils import API_TIMEOUT, api_client, transfer_client
+from geronimo.gdc.http_utils import API_TIMEOUT, TRANSFER_TIMEOUT, api_client, transfer_client
 
 LogLevel = Literal["ERROR", "WARNING", "INFO"]
 VALID_LOG_LEVELS = frozenset({"ERROR", "WARNING", "INFO"})
@@ -159,6 +159,21 @@ class GeronimoCloudClient:
             ) as client:
                 yield client
 
+    @contextmanager
+    def _transfer_client(
+        self,
+        operation: str,
+    ) -> Generator[httpx.Client, None, None]:
+        if self._transport is None:
+            with transfer_client(operation=operation) as client:
+                yield client
+        else:
+            with httpx.Client(
+                timeout=TRANSFER_TIMEOUT,
+                transport=self._transport,
+            ) as client:
+                yield client
+
     @staticmethod
     def _parse_mutation_response(resp: httpx.Response) -> Dict[str, Any]:
         data = cast(Dict[str, Any], resp.json()) if resp.content else {}
@@ -197,6 +212,7 @@ class GeronimoCloudClient:
         zip_path: Path,
         version: Optional[str] = None,
         artifact_uris: Optional[Dict[str, str]] = None,
+        validation_hash: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Deploy a project to the cloud.
 
@@ -206,17 +222,20 @@ class GeronimoCloudClient:
             zip_path: Path to the zipped project artifacts.
             version: Optional project version for the deployment record.
             artifact_uris: Optional mapping of artifact name to storage URI.
+            validation_hash: Optional validation hash from ``geronimo validate``.
         """
         self._require_auth()
 
         payload: Dict[str, Any] = {
-            "project": project_name,
+            "project_name": project_name,
             "config": config,
         }
         if version is not None:
             payload["version"] = version
         if artifact_uris:
             payload["artifact_uris"] = artifact_uris
+        if validation_hash and validation_hash.strip():
+            payload["validation_hash"] = validation_hash.strip()
 
         # 1. Create deployment record
         with self._client("create_deployment") as client:
@@ -228,13 +247,73 @@ class GeronimoCloudClient:
 
         # 2. Upload artifacts
         with open(zip_path, "rb") as f:
-            with transfer_client(operation="upload_deployment") as client:
+            with self._transfer_client("upload_deployment") as client:
                 resp = client.put(upload_url, content=f)
                 resp.raise_for_status()
 
         # 3. Trigger build/deploy
         with self._client("start_deployment") as client:
             resp = client.post(f"/deployments/{deployment_id}/start")
+            resp.raise_for_status()
+            return cast(Dict[str, Any], resp.json())
+
+    def upload_artifact_source(
+        self,
+        project_name: str,
+        version: str,
+        zip_path: Path,
+        name: str = "__source__.zip",
+    ) -> Dict[str, Any]:
+        """Request a signed upload URL, upload a source zip, and return its metadata."""
+        self._require_auth()
+
+        params: Dict[str, str] = {
+            "project_name": project_name,
+            "version": version,
+            "name": name,
+        }
+        with self._client("request_artifact_upload_url") as client:
+            resp = client.post("/artifacts/upload-url", params=params)
+            resp.raise_for_status()
+            metadata = cast(Dict[str, Any], resp.json())
+
+        upload_url = metadata["upload_url"]
+        data = Path(zip_path).read_bytes()
+        with self._transfer_client("upload_artifact_source") as client:
+            put_resp = client.put(
+                upload_url,
+                content=data,
+                headers={"Content-Type": "application/zip"},
+            )
+            put_resp.raise_for_status()
+
+        return metadata
+
+    def create_batch_job(
+        self,
+        project_name: str,
+        version: str,
+        source_uri: str,
+        command: list[str],
+        args: Optional[list[str]] = None,
+        config: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Create a container-mode batch job via POST /v1/batch-jobs."""
+        self._require_auth()
+
+        payload: Dict[str, Any] = {
+            "project_name": project_name,
+            "version": version,
+            "source_uri": source_uri,
+            "command": command,
+        }
+        if args is not None:
+            payload["args"] = args
+        if config is not None:
+            payload["config"] = config
+
+        with self._client("create_batch_job") as client:
+            resp = client.post("/batch-jobs", json=payload)
             resp.raise_for_status()
             return cast(Dict[str, Any], resp.json())
 
@@ -439,7 +518,8 @@ class GeronimoCloudClient:
         self,
         workload_id: str,
         validation_hash: str,
-        zip_path: Path,
+        image: Optional[str] = None,
+        config: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Deploy a preview revision for a containerized workload."""
         self._require_auth()
@@ -447,15 +527,16 @@ class GeronimoCloudClient:
         if not stripped_hash:
             raise ValueError("validation_hash must be a non-empty string.")
 
-        bundle = Path(zip_path)
-        with (
-            bundle.open("rb") as f,
-            self._client("deploy_preview", headers=self._multipart_headers()) as client,
-        ):
+        payload: Dict[str, Any] = {"validation_hash": stripped_hash}
+        if image is not None and image.strip():
+            payload["image"] = image.strip()
+        if config is not None:
+            payload["config"] = config
+
+        with self._client("deploy_preview") as client:
             resp = client.post(
                 f"/workloads/{workload_id}/deploy-preview",
-                data={"validation_hash": stripped_hash},
-                files={"bundle": (bundle.name, f, "application/zip")},
+                json=payload,
             )
             resp.raise_for_status()
             return cast(Dict[str, Any], resp.json())
@@ -543,3 +624,23 @@ class GeronimoCloudClient:
             resp = client.post(f"/workloads/{workload_id}/rollback", json=payload)
             resp.raise_for_status()
             return self._parse_mutation_response(resp)
+
+    def delete_spa(self, workload_id: str) -> Dict[str, Any]:
+        """Delete a deployed SPA workload (returns {} on HTTP 204)."""
+        self._require_auth()
+        with self._client("delete_spa") as client:
+            resp = client.delete(f"/workloads/spa/{workload_id}")
+            resp.raise_for_status()
+            if resp.status_code == 204 or not resp.content:
+                return {}
+            return cast(Dict[str, Any], resp.json())
+
+    def delete_batch_job(self, job_id: str) -> Dict[str, Any]:
+        """Delete a batch job (returns {} on HTTP 204)."""
+        self._require_auth()
+        with self._client("delete_batch_job") as client:
+            resp = client.delete(f"/batch-jobs/{job_id}")
+            resp.raise_for_status()
+            if resp.status_code == 204 or not resp.content:
+                return {}
+            return cast(Dict[str, Any], resp.json())

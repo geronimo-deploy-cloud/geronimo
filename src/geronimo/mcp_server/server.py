@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import os
 from pathlib import Path
+import shlex
 import tempfile
 from typing import Any, Literal
 import zipfile
@@ -12,7 +13,12 @@ import zipfile
 from fastmcp import FastMCP
 import httpx
 
-from geronimo.contracts import ManifestValidationError, SpaManifest, load_manifest
+from geronimo.contracts import (
+    BatchManifest,
+    ManifestValidationError,
+    SpaManifest,
+    load_manifest,
+)
 from geronimo.gdc.client import GeronimoCloudClient, UnauthenticatedError
 
 _AUTH_REMEDIATION = (
@@ -213,12 +219,14 @@ def create_server(
         path: str = ".",
         workload_id: str | None = None,
         version: str = "0.1.0",
+        image: str | None = None,
     ) -> dict[str, Any]:
         """Deploy a preview bundle from geronimo.yaml (requires validation_hash).
 
-        Routes ``spa`` manifests to ``POST /v1/workloads/spa`` (zipping ``build_dir``)
-        and ``http``/``mcp``/``batch`` manifests to
-        ``POST /v1/workloads/{workload_id}/deploy-preview`` (zipping project source).
+        Routes ``spa`` manifests to ``POST /v1/workloads/spa`` (zipping ``build_dir``),
+        ``batch`` manifests to ``upload_artifact_source`` + ``POST /v1/batch-jobs``
+        (zipping project source), and ``http``/``mcp`` manifests to JSON
+        ``POST /v1/workloads/{workload_id}/deploy-preview``.
         """
         stripped_hash = validation_hash.strip()
         if not stripped_hash:
@@ -233,14 +241,14 @@ def create_server(
             project_dir = Path(path).resolve()
             manifest = load_manifest(project_dir / "geronimo.yaml")
 
-            with tempfile.TemporaryDirectory(prefix="geronimo-preview-") as tmpdir:
-                bundle_zip = Path(tmpdir) / f"{manifest.name}.zip"
-                if isinstance(manifest, SpaManifest):
-                    build_dir = project_dir / manifest.build_dir
-                    if not build_dir.is_dir():
-                        raise FileNotFoundError(
-                            f"SPA build_dir not found: {build_dir}"
-                        )
+            if isinstance(manifest, SpaManifest):
+                build_dir = project_dir / manifest.build_dir
+                if not build_dir.is_dir():
+                    raise FileNotFoundError(
+                        f"SPA build_dir not found: {build_dir}"
+                    )
+                with tempfile.TemporaryDirectory(prefix="geronimo-preview-") as tmpdir:
+                    bundle_zip = Path(tmpdir) / f"{manifest.name}.zip"
                     _zip_directory(build_dir, bundle_zip, skip_ignored=False)
                     return client.deploy_spa(
                         name=manifest.name,
@@ -249,16 +257,40 @@ def create_server(
                         bundle_zip=bundle_zip,
                     )
 
-                if not workload_id or not workload_id.strip():
-                    raise ValueError(
-                        "workload_id is required for http, mcp, and batch preview deploys."
+            if isinstance(manifest, BatchManifest):
+                with tempfile.TemporaryDirectory(prefix="geronimo-preview-") as tmpdir:
+                    bundle_zip = Path(tmpdir) / f"{manifest.name}.zip"
+                    _zip_directory(project_dir, bundle_zip, skip_ignored=True)
+                    upload_meta = client.upload_artifact_source(
+                        project_name=manifest.name,
+                        version=version,
+                        zip_path=bundle_zip,
                     )
-                _zip_directory(project_dir, bundle_zip, skip_ignored=True)
-                return client.deploy_preview(
-                    workload_id=workload_id.strip(),
-                    validation_hash=stripped_hash,
-                    zip_path=bundle_zip,
+                source_uri = upload_meta.get("storage_uri")
+                if not isinstance(source_uri, str) or not source_uri.strip():
+                    raise ValueError(
+                        "Artifact upload response missing required 'storage_uri'."
+                    )
+                return client.create_batch_job(
+                    project_name=manifest.name,
+                    version=version,
+                    source_uri=source_uri,
+                    command=shlex.split(manifest.entrypoint),
+                    config={
+                        "entrypoint": manifest.entrypoint,
+                        "resources": manifest.resources.model_dump(exclude_none=True),
+                    },
                 )
+
+            if not workload_id or not workload_id.strip():
+                raise ValueError(
+                    "workload_id is required for http and mcp preview deploys."
+                )
+            return client.deploy_preview(
+                workload_id=workload_id.strip(),
+                validation_hash=stripped_hash,
+                image=image,
+            )
 
         return _run_cloud_call(factory, _execute)
 

@@ -84,3 +84,9 @@ Pass `mode: "flytekit"`, `workflow_name`, and `workflow_module` when the job gen
    - If the response returns HTTP `202` (`approval_required: true`), pause for human approval and re-invoke with `approval_id=<approval_id>`.
    - Inspect execution results with `cloud.get_job_run(job_id=<job_id>, run_id=<run_id>)` (`GET /v1/batch-jobs/{job_id}/runs/{run_id}/summary`) and bounded errors via `cloud.tail_logs(workload_id=<id>, level="ERROR")`.
    - When ready for scheduled production runs, promote via HITL `cloud.deploy_prod(workload_id=<id>)`.
+
+## Live GDC Batch API Contracts
+
+- **Artifact upload URLs:** `POST /v1/artifacts/upload-url` takes `project_name`, `version`, and `name` as **query parameters** (not a JSON request body).
+- **Run summary schema:** `GET /v1/batch-jobs/{id}/runs/{run_id}/summary` returns `phase` (e.g., `SUCCEEDED`, `FAILED`) and `stderr_tail` — not `status`.
+- **Local `k3d` dev:** Leave `FLYTE_RAW_DATA_BUCKET` unset (`""`) when running against local `k3d`.

@@ -29,11 +29,12 @@ Use this skill to build and publish a static `spa` frontend backed by an HTTP mo
    - Document `VITE_API_URL`, build output (`dist/index.html`), and deployment assumptions; ensure all relative links resolve.
    - After deployment, query docs with `cloud.list_knowledge` and `cloud.read_knowledge`.
 
-5. **Run static validation:**
+5. **Install dependencies and run static validation:**
    ```bash
+   npm --prefix <dir> install
    geronimo validate --format json -p <dir>
    ```
-   The SPA sensor runs `build_command`, verifies `dist/index.html` exists, and scans built `.js` and `.html` files for hardcoded `localhost`/`127.0.0.1` URLs. Fix every violation until `status` is `"passed"` and copy the emitted `validation_hash`.
+   Freshly scaffolded `spa` templates do not include `node_modules/`, so `npm install` must run inside `<dir>` before validation (otherwise `npm run build` fails with `vite: command not found`). The SPA sensor runs `build_command`, verifies `dist/index.html` exists, and scans built `.js` and `.html` files for hardcoded `localhost`/`127.0.0.1` URLs. Fix every violation until `status` is `"passed"` and copy the emitted `validation_hash`.
 
 6. **Ensure cloud auth:**
    Authenticate with a `gdc_` API key via `GERONIMO_API_KEY` or `geronimo auth login`.

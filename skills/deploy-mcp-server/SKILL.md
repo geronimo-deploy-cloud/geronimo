@@ -52,3 +52,30 @@ Use this skill to build and ship an `mcp` workload speaking Streamable HTTP on `
 9. **Promote to production (HITL):**
    - Call `cloud.deploy_prod(workload_id=<id>)`.
    - If the response returns HTTP `202` (`approval_required: true`), pause for human approval and re-invoke `cloud.deploy_prod(workload_id=<id>, approval_id=<approval_id>)`.
+
+## Inference Authentication (Opt-In)
+
+GDC's `DeployerService` injects `GERONIMO_AUTH_ENABLED=true` and mounts `/app/.geronimo/keys.json` (company inference key hashes created via `POST /v1/inference-keys`) into every `mcp` pod, while leaving `/healthz` public.
+
+The starter template (`templates/mcp/src/server.py`) does **not** mount `geronimo.serving.auth.middleware.AuthMiddleware` by default, so `/mcp` accepts unauthenticated traffic unless you wire it up. Add both `geronimo` and `fastapi` to your workload dependencies (`geronimo.serving.auth.middleware` imports `fastapi`), then opt in on the Starlette ASGI app returned by `mcp.http_app(...)` in `src/server.py`:
+
+```python
+import os
+
+from geronimo.serving.auth.config import AuthConfig
+from geronimo.serving.auth.middleware import AuthMiddleware
+
+app = mcp.http_app(path="/mcp", transport="streamable-http")
+
+if os.getenv("GERONIMO_AUTH_ENABLED", "").lower() == "true":
+    app.add_middleware(
+        AuthMiddleware,
+        config=AuthConfig(
+            enabled=True,
+            method="api_key",
+            keys_file="/app/.geronimo/keys.json",
+        ),
+    )
+```
+
+`AuthMiddleware` exempts `/healthz` (plus `/health`, `/ready`, `/docs`, `/openapi.json`, and `/metrics`) and validates `X-API-Key` or `Authorization: Bearer <key>` on `/mcp`. When `GERONIMO_AUTH_ENABLED` is unset (such as local `geronimo validate --runtime`), the MCP handshake probe runs without a keys file.

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
-import yaml
+import yaml  # type: ignore[import-untyped]
 
 from geronimo.contracts.manifest import WORKLOAD_MANIFEST_ADAPTER, WorkloadManifest
 

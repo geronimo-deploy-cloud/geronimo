@@ -152,4 +152,4 @@ def prompt(
         User input string.
     """
     import typer
-    return typer.prompt(message, default=default, hide_input=hide_input)
+    return str(typer.prompt(message, default=default, hide_input=hide_input))

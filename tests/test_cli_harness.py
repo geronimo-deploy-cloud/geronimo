@@ -339,64 +339,121 @@ class TestRunner:
         ("batch", "entrypoint: python -m src.job\n"),
     ])
     def test_build_dry_run_container_exit_codes(
-        self, tmp_path: Path, workload_type: str, yaml_extra: str
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        workload_type: str,
+        yaml_extra: str,
     ) -> None:
+        monkeypatch.delenv("CONTAINER_CLI", raising=False)
+        monkeypatch.setenv("DOCKER_HOST", "unix:///tmp/podman.sock")
         (tmp_path / "geronimo.yaml").write_text(
             f'schema_version: "2"\ntype: {workload_type}\nname: my-app\n{yaml_extra}',
             encoding="utf-8",
         )
 
-        # Missing docker -> exit 2
-        with patch("geronimo.cli.runner.shutil.which", return_value=None):
+        # Missing podman -> exit 2
+        with patch("geronimo.cli.runner.shutil.which", return_value=None) as mock_which:
             assert run_build_dry_run(tmp_path) == 2
+            mock_which.assert_called_once_with("podman")
+        assert "'podman'" in capsys.readouterr().err
 
         # Success -> exit 0
         with (
-            patch("geronimo.cli.runner.shutil.which", return_value="/usr/bin/docker"),
+            patch("geronimo.cli.runner.shutil.which", return_value="/usr/bin/podman"),
             patch("geronimo.cli.runner.subprocess.run") as mock_run,
         ):
             mock_run.return_value = MagicMock(returncode=0)
             assert run_build_dry_run(tmp_path) == 0
-            mock_run.assert_called_once_with(
-                ["docker", "build", "-t", "geronimo-dryrun-my-app:local", "."],
-                cwd=tmp_path,
-                env=None,
-                check=False,
+            mock_run.assert_called_once()
+            assert mock_run.call_args.args[0] == [
+                "podman",
+                "build",
+                "-t",
+                "geronimo-dryrun-my-app:local",
+                ".",
+            ]
+            assert mock_run.call_args.kwargs["cwd"] == tmp_path
+            assert mock_run.call_args.kwargs["check"] is False
+            assert (
+                mock_run.call_args.kwargs["env"]["DOCKER_HOST"]
+                == "unix:///tmp/podman.sock"
             )
 
         # Failure -> exit 1 (even if subprocess returned e.g. 125)
         with (
-            patch("geronimo.cli.runner.shutil.which", return_value="/usr/bin/docker"),
+            patch("geronimo.cli.runner.shutil.which", return_value="/usr/bin/podman"),
             patch("geronimo.cli.runner.subprocess.run") as mock_run,
         ):
             mock_run.return_value = MagicMock(returncode=125)
             assert run_build_dry_run(tmp_path) == 1
 
-    def test_build_dry_run_container_custom_dockerfile(self, tmp_path: Path) -> None:
+    def test_build_dry_run_container_cli_override(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.setenv("CONTAINER_CLI", "docker")
+        monkeypatch.setenv("DOCKER_HOST", "unix:///tmp/docker.sock")
         (tmp_path / "geronimo.yaml").write_text(
-            'schema_version: "2"\ntype: http\nname: my-app\ndockerfile: docker/Dockerfile.prod\n',
+            'schema_version: "2"\ntype: http\nname: my-app\n',
             encoding="utf-8",
         )
+
+        # Missing overridden CLI -> exit 2 naming docker
+        with patch("geronimo.cli.runner.shutil.which", return_value=None) as mock_which:
+            assert run_build_dry_run(tmp_path) == 2
+            mock_which.assert_called_once_with("docker")
+        assert "'docker'" in capsys.readouterr().err
+
+        # Uses overridden CLI and passes DOCKER_HOST through
         with (
             patch("geronimo.cli.runner.shutil.which", return_value="/usr/bin/docker"),
             patch("geronimo.cli.runner.subprocess.run") as mock_run,
         ):
             mock_run.return_value = MagicMock(returncode=0)
             assert run_build_dry_run(tmp_path) == 0
-            mock_run.assert_called_once_with(
-                [
-                    "docker",
-                    "build",
-                    "-f",
-                    "docker/Dockerfile.prod",
-                    "-t",
-                    "geronimo-dryrun-my-app:local",
-                    ".",
-                ],
-                cwd=tmp_path,
-                env=None,
-                check=False,
+            mock_run.assert_called_once()
+            assert mock_run.call_args.args[0] == [
+                "docker",
+                "build",
+                "-t",
+                "geronimo-dryrun-my-app:local",
+                ".",
+            ]
+            assert (
+                mock_run.call_args.kwargs["env"]["DOCKER_HOST"]
+                == "unix:///tmp/docker.sock"
             )
+
+    def test_build_dry_run_container_custom_dockerfile(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("CONTAINER_CLI", raising=False)
+        (tmp_path / "geronimo.yaml").write_text(
+            'schema_version: "2"\ntype: http\nname: my-app\ndockerfile: docker/Dockerfile.prod\n',
+            encoding="utf-8",
+        )
+        with (
+            patch("geronimo.cli.runner.shutil.which", return_value="/usr/bin/podman"),
+            patch("geronimo.cli.runner.subprocess.run") as mock_run,
+        ):
+            mock_run.return_value = MagicMock(returncode=0)
+            assert run_build_dry_run(tmp_path) == 0
+            mock_run.assert_called_once()
+            assert mock_run.call_args.args[0] == [
+                "podman",
+                "build",
+                "-f",
+                "docker/Dockerfile.prod",
+                "-t",
+                "geronimo-dryrun-my-app:local",
+                ".",
+            ]
+            assert mock_run.call_args.kwargs["cwd"] == tmp_path
+            assert mock_run.call_args.kwargs["check"] is False
 
     def test_build_dry_run_spa_exit_codes(self, tmp_path: Path) -> None:
         (tmp_path / "geronimo.yaml").write_text(

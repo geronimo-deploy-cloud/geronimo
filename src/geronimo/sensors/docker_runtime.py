@@ -1,18 +1,32 @@
-"""Docker lifecycle helpers for local runtime validation probes."""
+"""Container runtime lifecycle helpers for local runtime validation probes."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+import os
 from pathlib import Path
 import socket
 import subprocess
 
 from geronimo.sensors.base import SensorInfraError, Violation
 
-DOCKER_UNAVAILABLE_MESSAGE = (
-    "Docker daemon is not running or docker CLI is not installed."
-)
+DEFAULT_CONTAINER_CLI = "podman"
+
+
+def resolve_container_cli() -> str:
+    """Resolve the active container CLI from ``CONTAINER_CLI`` (default: ``podman``)."""
+    return os.getenv("CONTAINER_CLI", "").strip() or DEFAULT_CONTAINER_CLI
+
+
+def container_unavailable_message(cli: str) -> str:
+    """Build an infrastructure error message for the active container CLI."""
+    return (
+        f"Container runtime '{cli}' is not running or '{cli}' CLI is not installed."
+    )
+
+
+DOCKER_UNAVAILABLE_MESSAGE = container_unavailable_message(DEFAULT_CONTAINER_CLI)
 MAX_IMAGE_SIZE_BYTES = 2 * 1024 * 1024 * 1024  # 2048 MiB
 _CLEANUP_TIMEOUT_SECONDS = 10
 _RUN_START_TIMEOUT_SECONDS = 10
@@ -34,68 +48,76 @@ def _find_free_port() -> int:
 
 
 def ensure_docker_available() -> None:
-    """Verify the Docker CLI is installed and the daemon responds to ``docker info``.
+    """Verify the active container CLI is installed and responds to ``info``.
 
     Raises:
-        SensorInfraError: If ``docker`` is missing, times out, or returns non-zero.
+        SensorInfraError: If the CLI is missing, times out, or returns non-zero.
     """
+    cli = resolve_container_cli()
+    unavailable_msg = container_unavailable_message(cli)
     try:
         result = subprocess.run(
-            ["docker", "info"],
+            [cli, "info"],
+            env=dict(os.environ),
             capture_output=True,
             text=True,
             timeout=5,
             check=False,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
-        raise SensorInfraError(DOCKER_UNAVAILABLE_MESSAGE) from exc
+        raise SensorInfraError(unavailable_msg) from exc
 
     if result.returncode != 0:
-        raise SensorInfraError(DOCKER_UNAVAILABLE_MESSAGE)
+        raise SensorInfraError(unavailable_msg)
 
 
 def build_ephemeral_image(workload_dir: Path, dockerfile: str, tag: str) -> int:
-    """Build a Docker image and return its size in bytes.
+    """Build a container image and return its size in bytes.
 
-    Runs ``docker build -f <dockerfile> -t <tag> .`` followed by
-    ``docker image inspect --format '{{.Size}}' <tag>``.
+    Runs ``<cli> build -f <dockerfile> -t <tag> .`` followed by
+    ``<cli> image inspect --format '{{.Size}}' <tag>``.
 
     Raises:
-        SensorInfraError: If the ``docker`` binary is missing.
+        SensorInfraError: If the container CLI binary is missing.
         RuntimeError: If building or inspecting the image fails.
     """
+    cli = resolve_container_cli()
+    unavailable_msg = container_unavailable_message(cli)
     root = Path(workload_dir)
+    env = dict(os.environ)
     try:
         build_result = subprocess.run(
-            ["docker", "build", "-f", dockerfile, "-t", tag, "."],
+            [cli, "build", "-f", dockerfile, "-t", tag, "."],
             cwd=root,
+            env=env,
             capture_output=True,
             text=True,
             check=False,
         )
     except FileNotFoundError as exc:
-        raise SensorInfraError(DOCKER_UNAVAILABLE_MESSAGE) from exc
+        raise SensorInfraError(unavailable_msg) from exc
 
     if build_result.returncode != 0:
         detail = _truncate_output(build_result.stderr or build_result.stdout or "")
-        msg = f"docker build failed with exit code {build_result.returncode}."
+        msg = f"{cli} build failed with exit code {build_result.returncode}."
         if detail:
             msg = f"{msg} Output: {detail}"
         raise RuntimeError(msg)
 
     try:
         inspect_result = subprocess.run(
-            ["docker", "image", "inspect", "--format", "{{.Size}}", tag],
+            [cli, "image", "inspect", "--format", "{{.Size}}", tag],
+            env=env,
             capture_output=True,
             text=True,
             check=False,
         )
     except FileNotFoundError as exc:
-        raise SensorInfraError(DOCKER_UNAVAILABLE_MESSAGE) from exc
+        raise SensorInfraError(unavailable_msg) from exc
 
     if inspect_result.returncode != 0:
         detail = _truncate_output(inspect_result.stderr or inspect_result.stdout or "")
-        msg = f"docker image inspect failed with exit code {inspect_result.returncode}."
+        msg = f"{cli} image inspect failed with exit code {inspect_result.returncode}."
         if detail:
             msg = f"{msg} Output: {detail}"
         raise RuntimeError(msg)
@@ -105,7 +127,7 @@ def build_ephemeral_image(workload_dir: Path, dockerfile: str, tag: str) -> int:
         return int(raw_size)
     except ValueError as exc:
         raise RuntimeError(
-            f"docker image inspect returned invalid size {raw_size!r}."
+            f"{cli} image inspect returned invalid size {raw_size!r}."
         ) from exc
 
 
@@ -144,12 +166,14 @@ def check_image_size(
 
 
 def remove_container_force(container_id: str) -> None:
-    """Best-effort ``docker rm -f <container_id>`` cleanup."""
+    """Best-effort ``<cli> rm -f <container_id>`` cleanup."""
     if not container_id:
         return
+    cli = resolve_container_cli()
     try:
         subprocess.run(
-            ["docker", "rm", "-f", container_id],
+            [cli, "rm", "-f", container_id],
+            env=dict(os.environ),
             capture_output=True,
             text=True,
             timeout=_CLEANUP_TIMEOUT_SECONDS,
@@ -170,8 +194,10 @@ def run_container_context(
     Yields:
         The local base URL ``http://127.0.0.1:<host_port>``.
     """
+    cli = resolve_container_cli()
+    unavailable_msg = container_unavailable_message(cli)
     host_port = _find_free_port()
-    cmd = ["docker", "run", "-d", "--rm", "--user", "1000:1000"]
+    cmd = [cli, "run", "-d", "--rm", "--user", "1000:1000"]
     for key, value in env.items():
         if key == "PORT":
             continue
@@ -189,28 +215,29 @@ def run_container_context(
     try:
         result = subprocess.run(
             cmd,
+            env=dict(os.environ),
             capture_output=True,
             text=True,
             timeout=_RUN_START_TIMEOUT_SECONDS,
             check=False,
         )
     except FileNotFoundError as exc:
-        raise SensorInfraError(DOCKER_UNAVAILABLE_MESSAGE) from exc
+        raise SensorInfraError(unavailable_msg) from exc
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(
-            f"docker run timed out after {_RUN_START_TIMEOUT_SECONDS}s."
+            f"{cli} run timed out after {_RUN_START_TIMEOUT_SECONDS}s."
         ) from exc
 
     if result.returncode != 0:
         detail = _truncate_output(result.stderr or result.stdout or "")
-        msg = f"docker run failed with exit code {result.returncode}."
+        msg = f"{cli} run failed with exit code {result.returncode}."
         if detail:
             msg = f"{msg} Output: {detail}"
         raise RuntimeError(msg)
 
     container_id = (result.stdout or "").strip()
     if not container_id:
-        raise RuntimeError("docker run succeeded without returning a container ID.")
+        raise RuntimeError(f"{cli} run succeeded without returning a container ID.")
 
     try:
         yield f"http://127.0.0.1:{host_port}"

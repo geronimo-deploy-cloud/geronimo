@@ -128,6 +128,7 @@ def delete_key(
     key = manager.get_key(key_id)
     if not key:
         error(f"Key {key_id} not found", exit_code=1)
+        return
 
     if not force:
         confirm = typer.confirm(f"Permanently delete key '{key.name}' ({key_id})?")

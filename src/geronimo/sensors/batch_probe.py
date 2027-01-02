@@ -13,8 +13,9 @@ import uuid
 from geronimo.contracts import BatchManifest
 from geronimo.sensors.base import SensorInfraError, Violation
 from geronimo.sensors.docker_runtime import (
-    DOCKER_UNAVAILABLE_MESSAGE,
+    container_unavailable_message,
     remove_container_force,
+    resolve_container_cli,
 )
 
 DEFAULT_RUNTIME_TIMEOUT_SECONDS = 20.0
@@ -139,8 +140,9 @@ def probe_batch(
     """Validate a batch workload image via local path scan and ``--dry-run``."""
     violations, passed = _scan_hardcoded_local_paths(Path(workload_dir))
 
+    cli = resolve_container_cli()
     container_name = f"geronimo-batch-{uuid.uuid4().hex[:12]}"
-    cmd = ["docker", "run", "--rm", "--user", "1000:1000", "--name", container_name]
+    cmd = [cli, "run", "--rm", "--user", "1000:1000", "--name", container_name]
     for key, value in manifest.env.items():
         cmd.extend(["-e", f"{key}={value}"])
     cmd.extend([tag, "--dry-run"])
@@ -148,13 +150,14 @@ def probe_batch(
     try:
         result = subprocess.run(
             cmd,
+            env=dict(os.environ),
             capture_output=True,
             text=True,
             timeout=timeout_seconds,
             check=False,
         )
     except FileNotFoundError as exc:
-        raise SensorInfraError(DOCKER_UNAVAILABLE_MESSAGE) from exc
+        raise SensorInfraError(container_unavailable_message(cli)) from exc
     except subprocess.TimeoutExpired:
         remove_container_force(container_name)
         violations.append(

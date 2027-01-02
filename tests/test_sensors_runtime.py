@@ -27,6 +27,12 @@ from geronimo.sensors import (
     run_validation,
 )
 
+from geronimo.sensors.docker_runtime import (
+    DOCKER_UNAVAILABLE_MESSAGE,
+    ensure_docker_available as runtime_ensure_docker_available,
+    resolve_container_cli,
+)
+
 runner = CliRunner()
 
 
@@ -37,7 +43,7 @@ def _completed(
     stderr: str = "",
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess(
-        args=args or ["docker"],
+        args=args or ["podman"],
         returncode=returncode,
         stdout=stdout,
         stderr=stderr,
@@ -126,24 +132,85 @@ def _mock_httpx_client(handler):
 class TestDockerRuntime:
     """Tests for src/geronimo/sensors/docker_runtime.py."""
 
-    def test_ensure_docker_available_ok(self) -> None:
+    def test_backwards_compatible_exports(self) -> None:
+        assert runtime_ensure_docker_available is ensure_docker_available
+        assert "podman" in DOCKER_UNAVAILABLE_MESSAGE
+
+    def test_resolve_container_cli_default_and_override(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("CONTAINER_CLI", raising=False)
+        assert resolve_container_cli() == "podman"
+        monkeypatch.setenv("CONTAINER_CLI", "   ")
+        assert resolve_container_cli() == "podman"
+        monkeypatch.setenv("CONTAINER_CLI", "docker")
+        assert resolve_container_cli() == "docker"
+
+    def test_ensure_docker_available_ok(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("CONTAINER_CLI", raising=False)
+        monkeypatch.setenv("DOCKER_HOST", "unix:///tmp/podman.sock")
         with patch(
             "geronimo.sensors.docker_runtime.subprocess.run",
             return_value=_completed(returncode=0),
         ) as mock_run:
             ensure_docker_available()
-        assert mock_run.call_args.args[0] == ["docker", "info"]
+        assert mock_run.call_args.args[0] == ["podman", "info"]
         assert mock_run.call_args.kwargs["timeout"] == 5
+        assert mock_run.call_args.kwargs["env"]["DOCKER_HOST"] == "unix:///tmp/podman.sock"
+
+    def test_container_cli_override_and_docker_host_passthrough(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("CONTAINER_CLI", "docker")
+        monkeypatch.setenv("DOCKER_HOST", "unix:///tmp/custom-docker.sock")
+        calls: list[tuple[list[str], dict[str, str]]] = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append((cmd, kwargs["env"]))
+            if cmd[:2] == ["docker", "info"]:
+                return _completed(args=cmd, returncode=0)
+            if cmd[:2] == ["docker", "build"]:
+                return _completed(args=cmd, returncode=0)
+            if cmd[:3] == ["docker", "image", "inspect"]:
+                return _completed(args=cmd, returncode=0, stdout="12345\n")
+            if cmd[:2] == ["docker", "run"]:
+                return _completed(args=cmd, returncode=0, stdout="cid-docker\n")
+            return _completed(args=cmd, returncode=0)
+
+        with patch(
+            "geronimo.sensors.docker_runtime.subprocess.run", side_effect=fake_run
+        ):
+            ensure_docker_available()
+            size = build_ephemeral_image(tmp_path, "Dockerfile", "img:1")
+            with run_container_context("img:1", 8080, {}):
+                pass
+
+        assert size == 12345
+        assert [cmd[:2] for cmd, _ in calls] == [
+            ["docker", "info"],
+            ["docker", "build"],
+            ["docker", "image"],
+            ["docker", "run"],
+            ["docker", "rm"],
+        ]
+        assert all(
+            env["DOCKER_HOST"] == "unix:///tmp/custom-docker.sock" for _, env in calls
+        )
 
     @pytest.mark.parametrize(
         "effect",
         [
             _completed(returncode=1, stderr="daemon unavailable"),
-            FileNotFoundError("docker"),
-            subprocess.TimeoutExpired(cmd=["docker", "info"], timeout=5),
+            FileNotFoundError("podman"),
+            subprocess.TimeoutExpired(cmd=["podman", "info"], timeout=5),
         ],
     )
-    def test_ensure_docker_available_raises_infra_error(self, effect) -> None:
+    def test_ensure_docker_available_raises_infra_error(
+        self, effect, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("CONTAINER_CLI", raising=False)
         kwargs = (
             {"side_effect": effect}
             if isinstance(effect, Exception)
@@ -152,16 +219,19 @@ class TestDockerRuntime:
         with patch("geronimo.sensors.docker_runtime.subprocess.run", **kwargs):
             with pytest.raises(
                 SensorInfraError,
-                match="Docker daemon is not running or docker CLI is not installed.",
+                match="Container runtime 'podman' is not running or 'podman' CLI is not installed.",
             ):
                 ensure_docker_available()
 
-    def test_build_ephemeral_image_and_size_check(self, tmp_path: Path) -> None:
+    def test_build_ephemeral_image_and_size_check(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("CONTAINER_CLI", raising=False)
         calls: list[list[str]] = []
 
         def fake_run(cmd, **kwargs):
             calls.append(cmd)
-            if cmd[:2] == ["docker", "build"]:
+            if cmd[:2] == ["podman", "build"]:
                 return _completed(args=cmd, returncode=0)
             return _completed(args=cmd, returncode=0, stdout="104857600\n")
 
@@ -171,9 +241,9 @@ class TestDockerRuntime:
             size = build_ephemeral_image(tmp_path, "Dockerfile", "test-img:1")
 
         assert size == 104857600
-        assert calls[0] == ["docker", "build", "-f", "Dockerfile", "-t", "test-img:1", "."]
+        assert calls[0] == ["podman", "build", "-f", "Dockerfile", "-t", "test-img:1", "."]
         assert calls[1] == [
-            "docker",
+            "podman",
             "image",
             "inspect",
             "--format",
@@ -186,12 +256,34 @@ class TestDockerRuntime:
         assert [v.code for v in violations] == ["CONTAINER_IMAGE_TOO_LARGE"]
         assert "2048 MB" in violations[0].message
 
-    def test_run_container_context_cleans_up_on_exit_and_error(self) -> None:
+    def test_build_and_run_errors_reference_active_cli(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("CONTAINER_CLI", "docker")
+        with patch(
+            "geronimo.sensors.docker_runtime.subprocess.run",
+            return_value=_completed(returncode=1, stderr="build boom"),
+        ):
+            with pytest.raises(RuntimeError, match="docker build failed"):
+                build_ephemeral_image(tmp_path, "Dockerfile", "test-img:1")
+
+        with patch(
+            "geronimo.sensors.docker_runtime.subprocess.run",
+            return_value=_completed(returncode=1, stderr="run boom"),
+        ):
+            with pytest.raises(RuntimeError, match="docker run failed"):
+                with run_container_context("test-img:1", 8080, {}):
+                    pass
+
+    def test_run_container_context_cleans_up_on_exit_and_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("CONTAINER_CLI", raising=False)
         calls: list[list[str]] = []
 
         def fake_run(cmd, **kwargs):
             calls.append(cmd)
-            if cmd[:2] == ["docker", "run"]:
+            if cmd[:2] == ["podman", "run"]:
                 return _completed(args=cmd, returncode=0, stdout="cid-12345\n")
             return _completed(args=cmd, returncode=0)
 
@@ -202,12 +294,12 @@ class TestDockerRuntime:
                 assert url.startswith("http://127.0.0.1:")
 
         run_cmd = calls[0]
-        assert run_cmd[:6] == ["docker", "run", "-d", "--rm", "--user", "1000:1000"]
+        assert run_cmd[:6] == ["podman", "run", "-d", "--rm", "--user", "1000:1000"]
         assert "FOO=bar" in run_cmd
         assert "PORT=8080" in run_cmd
         assert "PORT=9999" not in run_cmd
         assert run_cmd[-1] == "demo:tag"
-        assert calls[1] == ["docker", "rm", "-f", "cid-12345"]
+        assert calls[1] == ["podman", "rm", "-f", "cid-12345"]
 
         calls.clear()
         with patch(
@@ -217,7 +309,7 @@ class TestDockerRuntime:
                 with run_container_context("demo:tag", 8080, {}):
                     raise TimeoutError("probe timed out")
 
-        assert calls[-1] == ["docker", "rm", "-f", "cid-12345"]
+        assert calls[-1] == ["podman", "rm", "-f", "cid-12345"]
 
 
 class TestHttpProbe:
@@ -483,7 +575,11 @@ class TestMcpProbe:
 class TestBatchProbe:
     """Tests for src/geronimo/sensors/batch_probe.py."""
 
-    def test_batch_probe_passes_with_json_log(self, tmp_path: Path) -> None:
+    def test_batch_probe_passes_with_json_log(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("CONTAINER_CLI", raising=False)
+        monkeypatch.setenv("DOCKER_HOST", "unix:///tmp/podman.sock")
         _write_batch_workload(tmp_path)
         manifest = BatchManifest(name="job", entrypoint="python -m src.job")
         # Tests dir paths are ignored
@@ -503,9 +599,40 @@ class TestBatchProbe:
         assert violations == []
         assert passed == 3
         cmd = mock_run.call_args.args[0]
-        assert cmd[:5] == ["docker", "run", "--rm", "--user", "1000:1000"]
+        assert cmd[:5] == ["podman", "run", "--rm", "--user", "1000:1000"]
         assert cmd[-2:] == ["demo-batch:1", "--dry-run"]
         assert mock_run.call_args.kwargs["timeout"] == 20.0
+        assert mock_run.call_args.kwargs["env"]["DOCKER_HOST"] == "unix:///tmp/podman.sock"
+
+    def test_batch_probe_container_cli_override_and_missing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("CONTAINER_CLI", "docker")
+        _write_batch_workload(tmp_path)
+        manifest = BatchManifest(name="job", entrypoint="python -m src.job")
+
+        with patch(
+            "geronimo.sensors.batch_probe.subprocess.run",
+            return_value=_completed(
+                returncode=0,
+                stdout='{"level": "INFO", "status": "ok"}\n',
+            ),
+        ) as mock_run:
+            violations, passed = probe_batch(tmp_path, "demo-batch:1", manifest)
+
+        assert violations == []
+        assert passed == 3
+        assert mock_run.call_args.args[0][0] == "docker"
+
+        with patch(
+            "geronimo.sensors.batch_probe.subprocess.run",
+            side_effect=FileNotFoundError("docker"),
+        ):
+            with pytest.raises(
+                SensorInfraError,
+                match="Container runtime 'docker' is not running or 'docker' CLI is not installed.",
+            ):
+                probe_batch(tmp_path, "demo-batch:1", manifest)
 
     def test_batch_hardcoded_local_paths_and_unstructured_warning(
         self, tmp_path: Path
@@ -535,7 +662,10 @@ class TestBatchProbe:
         assert len(warn_violations) == 1
         assert warn_violations[0].severity == "warning"
 
-    def test_batch_dry_run_failure_and_timeout_cleanup(self, tmp_path: Path) -> None:
+    def test_batch_dry_run_failure_and_timeout_cleanup(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("CONTAINER_CLI", raising=False)
         _write_batch_workload(tmp_path)
         manifest = BatchManifest(name="job", entrypoint="python -m src.job")
 
@@ -550,7 +680,7 @@ class TestBatchProbe:
 
         def fake_timeout(cmd, **kwargs):
             calls.append(cmd)
-            if cmd[:2] == ["docker", "run"]:
+            if cmd[:2] == ["podman", "run"]:
                 raise subprocess.TimeoutExpired(cmd=cmd, timeout=20.0)
             return _completed(args=cmd, returncode=0)
 
@@ -562,7 +692,7 @@ class TestBatchProbe:
 
         assert [v.code for v in violations] == ["BATCH_DRY_RUN_FAILED"]
         assert "timed out" in violations[0].message
-        assert calls[1][:3] == ["docker", "rm", "-f"]
+        assert calls[1][:3] == ["podman", "rm", "-f"]
 
 
 class TestRunnerAndCliRuntime:
@@ -577,7 +707,10 @@ class TestRunnerAndCliRuntime:
         assert report.validation_hash is None
         mock_docker.assert_not_called()
 
-    def test_cli_runtime_exits_2_when_docker_unavailable(self, tmp_path: Path) -> None:
+    def test_cli_runtime_exits_2_when_docker_unavailable(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("CONTAINER_CLI", raising=False)
         _write_http_workload(tmp_path)
         with patch(
             "geronimo.sensors.docker_runtime.subprocess.run",
@@ -590,7 +723,72 @@ class TestRunnerAndCliRuntime:
         assert result.exit_code == 2
         payload = json.loads(result.stdout)
         assert payload["status"] == "infra_error"
-        assert "Docker daemon is not running" in payload["message"]
+        assert "podman" in payload["message"]
+
+    def test_cli_runtime_exits_2_when_override_cli_unavailable(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("CONTAINER_CLI", "docker")
+        _write_http_workload(tmp_path)
+        with patch(
+            "geronimo.sensors.docker_runtime.subprocess.run",
+            side_effect=FileNotFoundError("docker"),
+        ):
+            result = runner.invoke(
+                app, ["validate", "--runtime", "--path", str(tmp_path), "--format", "json"]
+            )
+
+        assert result.exit_code == 2
+        payload = json.loads(result.stdout)
+        assert payload["status"] == "infra_error"
+        assert "docker" in payload["message"]
+
+    @pytest.mark.parametrize("container_cli,expected_cli", [(None, "podman"), ("docker", "docker")])
+    def test_cli_runtime_build_and_run_failure_messages_use_active_cli(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        container_cli: str | None,
+        expected_cli: str,
+    ) -> None:
+        if container_cli is None:
+            monkeypatch.delenv("CONTAINER_CLI", raising=False)
+        else:
+            monkeypatch.setenv("CONTAINER_CLI", container_cli)
+
+        _write_http_workload(tmp_path)
+
+        with (
+            patch("geronimo.sensors.runner.ensure_docker_available"),
+            patch(
+                "geronimo.sensors.runner.build_ephemeral_image",
+                side_effect=RuntimeError(f"{expected_cli} build failed"),
+            ),
+        ):
+            build_res = runner.invoke(
+                app, ["validate", "--runtime", "--path", str(tmp_path), "--format", "json"]
+            )
+        assert build_res.exit_code == 1
+        build_v = json.loads(build_res.stdout)["violations"][0]
+        assert build_v["code"] == "CONTAINER_BUILD_FAILED"
+        assert f"`{expected_cli} build -f Dockerfile .`" in build_v["remediation"]
+        assert build_v["example"].startswith(f"{expected_cli} build -f Dockerfile ")
+
+        with (
+            patch("geronimo.sensors.runner.ensure_docker_available"),
+            patch("geronimo.sensors.runner.build_ephemeral_image", return_value=5000),
+            patch(
+                "geronimo.sensors.runner.run_container_context",
+                side_effect=RuntimeError(f"{expected_cli} run failed"),
+            ),
+        ):
+            run_res = runner.invoke(
+                app, ["validate", "--runtime", "--path", str(tmp_path), "--format", "json"]
+            )
+        assert run_res.exit_code == 1
+        run_v = json.loads(run_res.stdout)["violations"][0]
+        assert run_v["code"] == "CONTAINER_RUN_FAILED"
+        assert run_v["example"].startswith(f"{expected_cli} run --rm --user 1000:1000 ")
 
     def test_cli_runtime_oversized_image_fails_with_null_hash(
         self, tmp_path: Path

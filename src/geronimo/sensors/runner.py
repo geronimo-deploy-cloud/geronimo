@@ -16,6 +16,7 @@ from geronimo.sensors.docker_runtime import (
     build_ephemeral_image,
     check_image_size,
     ensure_docker_available,
+    resolve_container_cli,
     run_container_context,
 )
 from geronimo.sensors.http_probe import probe_http
@@ -73,8 +74,9 @@ def _run_runtime_probe(
     root: Path,
     manifest: HttpManifest | McpManifest | BatchManifest,
 ) -> tuple[list[Violation], int]:
-    """Build an ephemeral Docker image and execute the workload's runtime probe."""
+    """Build an ephemeral container image and execute the workload's runtime probe."""
     ensure_docker_available()
+    cli = resolve_container_cli()
 
     tag = f"geronimo-validate-{manifest.name}:{uuid.uuid4().hex[:12]}"
     try:
@@ -89,10 +91,10 @@ def _run_runtime_probe(
                     line=None,
                     message=str(exc),
                     remediation=(
-                        f"Fix the Docker build error and verify "
-                        f"`docker build -f {manifest.dockerfile} .` succeeds locally."
+                        f"Fix the container build error and verify "
+                        f"`{cli} build -f {manifest.dockerfile} .` succeeds locally."
                     ),
-                    example=f"docker build -f {manifest.dockerfile} -t {manifest.name}:local .",
+                    example=f"{cli} build -f {manifest.dockerfile} -t {manifest.name}:local .",
                 )
             ],
             0,
@@ -141,7 +143,7 @@ def _run_runtime_probe(
                     "Ensure the container starts cleanly as UID/GID 1000:1000 "
                     "and does not exit immediately on boot."
                 ),
-                example=f"docker run --rm --user 1000:1000 {tag}",
+                example=f"{cli} run --rm --user 1000:1000 {tag}",
             )
         )
         return violations, passed

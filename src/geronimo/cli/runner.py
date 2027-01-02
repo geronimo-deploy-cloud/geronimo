@@ -18,6 +18,7 @@ from geronimo.contracts import (
     WorkloadManifest,
     load_manifest,
 )
+from geronimo.sensors.docker_runtime import resolve_container_cli
 
 stderr_console = Console(stderr=True)
 
@@ -94,19 +95,19 @@ def run_build_dry_run(workload_dir: Path) -> int:
     """Run a local dry-run build without pushing artifacts.
 
     For containerized workloads (``http``, ``mcp``, ``batch``), runs
-    ``docker build -t geronimo-dryrun-<name>:local .``. For ``spa`` workloads,
-    runs ``manifest.build_command``.
+    ``<container_cli> build -t geronimo-dryrun-<name>:local .`` (defaulting to
+    ``podman`` or ``CONTAINER_CLI``). For ``spa`` workloads, runs
+    ``manifest.build_command``.
 
     Args:
         workload_dir: Directory containing ``geronimo.yaml``.
 
     Returns:
         ``0`` on success, ``1`` on build failure, or ``2`` if required
-        tooling (``docker`` or ``npm``) is not installed.
+        tooling (container CLI or ``npm``) is not installed.
     """
     manifest = load_manifest(Path(workload_dir) / "geronimo.yaml")
 
-    env: dict[str, str] | None = None
     if isinstance(manifest, SpaManifest):
         if shutil.which("npm") is None:
             stderr_console.print(
@@ -116,16 +117,18 @@ def run_build_dry_run(workload_dir: Path) -> int:
         cmd = shlex.split(manifest.build_command)
         env = _build_env(manifest)
     else:
-        if shutil.which("docker") is None:
+        cli = resolve_container_cli()
+        if shutil.which(cli) is None:
             stderr_console.print(
-                "[bold red]Error:[/bold red] 'docker' is not installed or not on PATH."
+                f"[bold red]Error:[/bold red] '{cli}' is not installed or not on PATH."
             )
             return 2
         tag = f"geronimo-dryrun-{manifest.name}:local"
-        cmd = ["docker", "build"]
+        cmd = [cli, "build"]
         if manifest.dockerfile != "Dockerfile":
             cmd.extend(["-f", manifest.dockerfile])
         cmd.extend(["-t", tag, "."])
+        env = dict(os.environ)
 
     result = subprocess.run(cmd, cwd=workload_dir, env=env, check=False)
     return 0 if result.returncode == 0 else 1

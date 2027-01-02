@@ -429,7 +429,12 @@ class TestRunEvals:
             )
 
         output_dir = tmp_path / "results"
-        with patch.object(run_evals, "verify_local", side_effect=fake_verify_local):
+        with (
+            patch.object(
+                run_evals, "_install_spa_dependencies", return_value=None
+            ) as mock_install,
+            patch.object(run_evals, "verify_local", side_effect=fake_verify_local),
+        ):
             rc = run_evals.main(
                 [
                     "--dry-run",
@@ -442,6 +447,7 @@ class TestRunEvals:
             )
 
         assert rc == 0
+        assert mock_install.call_count == 1
         assert set(checked_dirs.keys()) == {"http", "batch", "mcp", "spa"}
 
         json_path = output_dir / "summary.json"
@@ -491,7 +497,10 @@ class TestRunEvals:
             )
 
         output_dir = tmp_path / "results"
-        with patch.object(run_evals, "verify_local", side_effect=fake_verify_local):
+        with (
+            patch.object(run_evals, "_install_spa_dependencies", return_value=None),
+            patch.object(run_evals, "verify_local", side_effect=fake_verify_local),
+        ):
             rc = run_evals.main(
                 [
                     "--dry-run",
@@ -636,3 +645,81 @@ class TestRunEvals:
         assert hasattr(module, "run_evals")
         assert hasattr(module, "verify_local")
         assert hasattr(module, "verify_preview")
+
+    def test_install_spa_dependencies_runs_when_node_modules_missing(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "package.json").write_text('{"name":"demo"}\n', encoding="utf-8")
+
+        with (
+            patch("evals.run_evals.shutil.which", return_value="/usr/bin/npm"),
+            patch(
+                "evals.run_evals.subprocess.run",
+                return_value=_completed(0, stdout="added 10 packages"),
+            ) as mock_run,
+        ):
+            err = run_evals._install_spa_dependencies(tmp_path)
+
+        assert err is None
+        mock_run.assert_called_once()
+        cmd = mock_run.call_args.args[0]
+        assert cmd == ["/usr/bin/npm", "install", "--no-audit", "--no-fund"]
+        assert mock_run.call_args.kwargs["cwd"] == tmp_path
+
+    def test_install_spa_dependencies_skips_when_node_modules_exists_or_no_package_json(
+        self, tmp_path: Path
+    ) -> None:
+        with patch("evals.run_evals.subprocess.run") as mock_run:
+            assert run_evals._install_spa_dependencies(tmp_path) is None
+            (tmp_path / "package.json").write_text("{}\n", encoding="utf-8")
+            (tmp_path / "node_modules").mkdir()
+            assert run_evals._install_spa_dependencies(tmp_path) is None
+        mock_run.assert_not_called()
+
+    def test_install_spa_dependencies_reports_errors(self, tmp_path: Path) -> None:
+        (tmp_path / "package.json").write_text("{}\n", encoding="utf-8")
+
+        with patch("evals.run_evals.shutil.which", return_value=None):
+            missing = run_evals._install_spa_dependencies(tmp_path)
+        assert missing is not None and "npm executable not found" in missing
+
+        with (
+            patch("evals.run_evals.shutil.which", return_value="/usr/bin/npm"),
+            patch(
+                "evals.run_evals.subprocess.run",
+                return_value=_completed(1, stderr="network error"),
+            ),
+        ):
+            failed = run_evals._install_spa_dependencies(tmp_path)
+        assert failed is not None
+        assert "exited with code 1" in failed
+        assert "network error" in failed
+
+        with (
+            patch("evals.run_evals.shutil.which", return_value="/usr/bin/npm"),
+            patch(
+                "evals.run_evals.subprocess.run",
+                side_effect=subprocess.TimeoutExpired(cmd="npm", timeout=10),
+            ),
+        ):
+            timed_out = run_evals._install_spa_dependencies(
+                tmp_path, timeout_seconds=10
+            )
+        assert timed_out is not None and "timed out" in timed_out
+
+    def test_dry_run_spa_fails_fast_when_dependency_install_fails(self) -> None:
+        task = run_evals.load_task(TASKS_DIR / "spa.yaml")
+        with (
+            patch.object(
+                run_evals,
+                "_install_spa_dependencies",
+                return_value="npm install exited with code 1.",
+            ),
+            patch.object(run_evals, "verify_local") as mock_verify,
+        ):
+            result = run_evals.run_dry_run_task(task, run_runtime=False)
+
+        assert result.passed is False
+        assert result.error == "npm install exited with code 1."
+        assert result.local_result is None
+        mock_verify.assert_not_called()

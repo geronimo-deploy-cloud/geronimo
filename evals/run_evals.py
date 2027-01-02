@@ -285,6 +285,48 @@ def _extract_violation_codes(metadata: dict[str, Any]) -> list[str]:
     return [item for item in raw if isinstance(item, str) and item.strip()]
 
 
+def _install_spa_dependencies(
+    workload_dir: Path,
+    *,
+    timeout_seconds: int = 120,
+) -> str | None:
+    """Run ``npm install`` in a scaffolded SPA dir if ``node_modules/`` is missing.
+
+    Returns an error message on failure, or ``None`` when dependencies are ready.
+    """
+    if (workload_dir / "node_modules").is_dir():
+        return None
+    if not (workload_dir / "package.json").is_file():
+        return None
+
+    npm_bin = shutil.which("npm")
+    if not npm_bin:
+        return "npm executable not found; install Node.js/npm to validate SPA templates."
+
+    try:
+        proc = subprocess.run(
+            [npm_bin, "install", "--no-audit", "--no-fund"],
+            cwd=workload_dir,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return f"npm install timed out after {timeout_seconds}s in {workload_dir}."
+    except OSError as exc:
+        return f"Failed to run npm install in {workload_dir}: {exc}"
+
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        if len(detail) > 500:
+            detail = detail[-500:]
+        suffix = f" Output: {detail}" if detail else ""
+        return f"npm install exited with code {proc.returncode}.{suffix}"
+
+    return None
+
+
 def run_dry_run_task(
     task: EvalTask,
     *,
@@ -311,6 +353,20 @@ def run_dry_run_task(
                 duration_seconds=duration,
                 error=f"Failed to scaffold template {task.workload_type!r}: {exc}",
             )
+
+        if task.workload_type == "spa":
+            install_error = _install_spa_dependencies(workload_dir)
+            if install_error is not None:
+                duration = round(time.monotonic() - started, 3)
+                return TaskEvalResult(
+                    task_id=task.id,
+                    workload_type=task.workload_type,
+                    smoke_check=task.smoke_check,
+                    mode="dry-run",
+                    passed=False,
+                    duration_seconds=duration,
+                    error=install_error,
+                )
 
         local_result = verify_local(
             workload_dir,
